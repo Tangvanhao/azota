@@ -81,10 +81,10 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
     onlineClients,
     liveSessions,
     currentUser,
+    isTeacher,
     openAuth,
     logout,
     role,
-    setRole,
     userName,
     view,
     setView,
@@ -152,9 +152,13 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
       badge: submissions.length,
     },
   ];
-  const navItems: NavItem[] = allNavItems.filter(
-    (item) => !item.roles || item.roles.includes(role)
-  );
+  const navItems: NavItem[] = allNavItems.filter((item) => {
+    if (!item.roles) return true;
+    if (item.roles.includes('teacher') && !item.roles.includes('student')) {
+      return isTeacher;
+    }
+    return item.roles.includes(role);
+  });
 
   const viewTitles: Record<AppView, string> = {
     dashboard: 'Màn hình chính',
@@ -249,39 +253,62 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
           </button>
         </div>
 
-        {/* Role Quick Indicator inside Sidebar */}
+        {/* Account Status Box inside Sidebar (Guest vs Signed-in Teacher/Student) */}
         {!collapsed && (
-          <div className="mx-3 mt-4 rounded-xl bg-white/10 p-2.5 backdrop-blur-xs border border-white/10">
-            <div className="flex items-center justify-between text-[11px] font-medium text-blue-100 mb-1.5">
-              <span>Vai trò hiện tại</span>
-              <span className="rounded-full bg-sky-400/25 px-2 py-0.5 text-[10px] font-semibold text-sky-200">
-                {role === 'teacher' ? 'Giáo viên' : 'Học sinh'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#142970]/70 p-1">
-              <button
-                onClick={() => setRole('teacher')}
-                className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold transition ${
-                  role === 'teacher'
-                    ? 'bg-white text-[#1E40AF] shadow-xs'
-                    : 'text-blue-100/80 hover:text-white'
-                }`}
-              >
-                <UserCheck className="h-3.5 w-3.5" />
-                Giáo viên
-              </button>
-              <button
-                onClick={() => setRole('student')}
-                className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-xs font-semibold transition ${
-                  role === 'student'
-                    ? 'bg-white text-[#1E40AF] shadow-xs'
-                    : 'text-blue-100/80 hover:text-white'
-                }`}
-              >
-                <GraduationCap className="h-3.5 w-3.5" />
-                Học sinh
-              </button>
-            </div>
+          <div className="mx-3 mt-4 rounded-xl bg-white/10 p-3 backdrop-blur-xs border border-white/10">
+            {currentUser ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-400/25 px-2 py-0.5 text-[10px] font-bold text-sky-100">
+                    {isTeacher ? (
+                      <>
+                        <UserCheck className="h-3 w-3" />
+                        Giáo viên
+                      </>
+                    ) : (
+                      <>
+                        <GraduationCap className="h-3 w-3" />
+                        Học sinh
+                      </>
+                    )}
+                  </span>
+                  <button
+                    onClick={logout}
+                    className="text-[11px] font-semibold text-blue-200 hover:text-white underline-offset-2 hover:underline"
+                  >
+                    Đăng xuất
+                  </button>
+                </div>
+                <div className="truncate text-xs font-bold text-white">
+                  {currentUser.fullName}
+                </div>
+                <div className="truncate text-[11px] text-blue-200/80">
+                  {currentUser.email}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="text-[11px] font-semibold text-blue-100">
+                  Chưa đăng nhập tài khoản
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    onClick={() => openAuth('login')}
+                    className="flex items-center justify-center gap-1 rounded-lg bg-white py-1.5 text-xs font-bold text-[#1E40AF] shadow-xs hover:bg-blue-50 transition"
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    Đăng nhập
+                  </button>
+                  <button
+                    onClick={() => openAuth('register')}
+                    className="flex items-center justify-center gap-1 rounded-lg bg-white/15 py-1.5 text-xs font-semibold text-white hover:bg-white/25 transition"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Đăng ký
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -437,7 +464,7 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
               )}
             </div>
 
-            {role === 'teacher' ? (
+            {isTeacher ? (
               <button
                 onClick={() => openCreateExam()}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-[#1B3796] active:scale-[0.99] transition"
@@ -445,7 +472,7 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                 <FilePlus2 className="h-4 w-4" />
                 <span>Tạo đề thi</span>
               </button>
-            ) : (
+            ) : currentUser ? (
               <button
                 onClick={() => setView('practice_hub')}
                 className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-emerald-700 transition"
@@ -453,7 +480,7 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                 <BookOpen className="h-4 w-4" />
                 <span>Luyện tập ngay</span>
               </button>
-            )}
+            ) : null}
 
             <button
               onClick={() =>

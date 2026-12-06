@@ -10,12 +10,14 @@ import {
   FilePlus2,
   FileText,
   Flame,
+  LogIn,
   Play,
   Radio,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   TrendingUp,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { useAzota } from '../context/AzotaContext';
@@ -30,6 +32,9 @@ export const DashboardView: React.FC = () => {
     syncStatus,
     onlineClients,
     liveSessions,
+    currentUser,
+    isTeacher,
+    openAuth,
     role,
     userName,
     exams,
@@ -121,35 +126,77 @@ export const DashboardView: React.FC = () => {
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-blue-50 backdrop-blur-xs">
               <CheckCircle2 className="h-3.5 w-3.5 text-sky-300" />
               <span>
-                {role === 'teacher'
+                {!currentUser
+                  ? 'Chưa đăng nhập • Chế độ xem tự do Azota Web'
+                  : isTeacher
                   ? 'Không gian làm việc Giáo viên • Azota Web'
                   : 'Không gian học tập & Kiểm tra Học sinh • Azota Web'}
               </span>
             </div>
             <h2 className="mt-2.5 text-2xl font-extrabold tracking-tight">
-              Xin chào, {userName}!
+              {currentUser ? `Xin chào, ${userName}!` : 'Chào mừng đến với Azota!'}
             </h2>
             <p className="mt-1 max-w-2xl text-sm text-blue-100/95">
-              {role === 'teacher'
-                ? 'Tạo đề thi trắc nghiệm từ file Word hoặc soạn trực tiếp chỉ trong vài phút, cấu hình đảo câu hỏi, giám sát phòng thi và theo dõi phổ điểm tức thì.'
-                : 'Chọn đề kiểm tra có bấm giờ chuẩn phòng thi Azota hoặc luyện tập từng câu kèm gợi ý và lời giải chi tiết để nâng cao điểm số.'}
+              {!currentUser
+                ? 'Đăng nhập tài khoản Giáo viên để tạo, xuất bản và quản lý đề thi của riêng bạn — hoặc đăng nhập Học sinh để làm bài kiểm tra và luyện tập ngay.'
+                : isTeacher
+                ? 'Tạo đề thi trắc nghiệm từ file Word tô đậm hoặc soạn trực tiếp, trộn câu hỏi & đáp án, đồng bộ thời gian thực và quản lý đề thi của bạn.'
+                : 'Chọn đề kiểm tra có bấm giờ chuẩn phòng thi Azota hoặc luyện tập từng câu chọn sai được chọn lại kèm lời giải chi tiết.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5 shrink-0">
-            <button
-              onClick={() => openCreateExam()}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#1E40AF] shadow-sm hover:bg-blue-50 transition"
-            >
-              <FilePlus2 className="h-4 w-4" />
-              Tạo đề thi ngay
-            </button>
-            <button
-              onClick={() => setView('practice_hub')}
-              className="inline-flex items-center gap-2 rounded-xl bg-white/15 border border-white/25 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/25 transition"
-            >
-              <Sparkles className="h-4 w-4" />
-              Vào luyện tập
-            </button>
+            {!currentUser ? (
+              <>
+                <button
+                  onClick={() => openAuth('login')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#1E40AF] shadow-sm hover:bg-blue-50 transition"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Đăng nhập
+                </button>
+                <button
+                  onClick={() => openAuth('register')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white/15 border border-white/25 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/25 transition"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  Đăng ký tài khoản
+                </button>
+              </>
+            ) : isTeacher ? (
+              <>
+                <button
+                  onClick={() => openCreateExam()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#1E40AF] shadow-sm hover:bg-blue-50 transition"
+                >
+                  <FilePlus2 className="h-4 w-4" />
+                  Tạo đề thi ngay
+                </button>
+                <button
+                  onClick={() => setView('practice_hub')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white/15 border border-white/25 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/25 transition"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Vào luyện tập
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => setView('exam_center')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#1E40AF] shadow-sm hover:bg-blue-50 transition"
+                >
+                  <ClipboardCheck className="h-4 w-4" />
+                  Vào phòng thi
+                </button>
+                <button
+                  onClick={() => setView('practice_hub')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white/15 border border-white/25 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/25 transition"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Vào luyện tập
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

@@ -3,13 +3,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   FileText,
-  Flag,
-  LayoutGrid,
-  LayoutList,
   Lock,
   Send,
   ShieldAlert,
@@ -18,7 +13,6 @@ import {
   User,
 } from 'lucide-react';
 import { useAzota } from '../context/AzotaContext';
-import { DIFFICULTY_LABELS } from '../types/azota';
 import type { Question, StudentAnswer } from '../types/azota';
 import {
   formatTimeMMSS,
@@ -26,10 +20,14 @@ import {
   gradeExamSubmission,
   prepareExamQuestions,
 } from '../utils/examParser';
+import { playTone } from '../utils/soundFx';
 import { AzotaLogo } from './AzotaLayout';
+import { AzotaQuizShell } from './AzotaQuizShell';
+import type { QuestionDotItem } from './AzotaQuizShell';
 
 export const TakeExamView: React.FC = () => {
   const {
+    currentUser,
     exams,
     activeExamId,
     studentName: storedStudentName,
@@ -49,12 +47,18 @@ export const TakeExamView: React.FC = () => {
     [exams, activeExamId]
   );
 
-  // Pre-exam gate state
+  // Pre-exam gate state — blank when no account is logged in
   const [started, setStarted] = useState(false);
   const [studentName, setStudentName] = useState(
-    storedStudentName || 'Nguyễn Hoàng Bảo Anh'
+    currentUser?.role === 'student'
+      ? currentUser.fullName
+      : currentUser
+      ? storedStudentName || currentUser.fullName
+      : ''
   );
-  const [studentClass, setStudentClass] = useState(userClass || '12A1');
+  const [studentClass, setStudentClass] = useState(
+    currentUser?.role === 'student' ? currentUser.className || userClass || '' : ''
+  );
   const [passwordInput, setPasswordInput] = useState('');
   const [gateError, setGateError] = useState('');
   const [shuffleQOverride, setShuffleQOverride] = useState<boolean>(
@@ -80,10 +84,12 @@ export const TakeExamView: React.FC = () => {
   const [tabSwitches, setTabSwitches] = useState<number>(0);
   const [showCheatWarning, setShowCheatWarning] = useState(false);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [showRestartConfirm, setShowRestartConfirm] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
-  const [displayMode, setDisplayMode] = useState<'scroll' | 'single'>('scroll');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [omrFilter, setOmrFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
+  const [fontScale, setFontScale] = useState(1);
+  const [soundEnabled, setSoundEnabled] = useState(true);
 
   const submittedRef = useRef(false);
   const liveSessionIdRef = useRef<string>(generateId('live'));
@@ -144,7 +150,7 @@ export const TakeExamView: React.FC = () => {
     return () => clearInterval(interval);
   }, [started, exam]);
 
-  // Trigger auto-submit when countdown hits 0
+  // Auto-submit when countdown hits 0
   useEffect(() => {
     if (
       started &&
@@ -157,7 +163,7 @@ export const TakeExamView: React.FC = () => {
     }
   }, [started, exam, remainingSeconds, elapsedSeconds, finalizeSubmit]);
 
-  // Anti-cheat Tab Switch Monitor (Authentic Azota feature)
+  // Anti-cheat Tab Switch Monitor
   useEffect(() => {
     if (!started || !exam?.config.antiCheatMonitor) return;
     const handleVisibility = () => {
@@ -170,17 +176,25 @@ export const TakeExamView: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [started, exam]);
 
-  // Real-Time Presence Heartbeat -> streams student live progress & tab-switch alerts to Teacher!
-  const answeredCountLive = useMemo(() => {
-    return preparedQuestions.filter((q) => {
+  const isQuestionAnswered = useCallback(
+    (q: Question): boolean => {
       const a = answers[q.id];
       if (!a) return false;
       if (q.type === 'multiple_choice') return Boolean(a.selectedOptionId);
-      if (q.type === 'true_false') return Object.keys(a.trueFalseSelections || {}).length > 0;
+      if (q.type === 'true_false') {
+        return Object.keys(a.trueFalseSelections || {}).length > 0;
+      }
       return Boolean(a.textAnswer && a.textAnswer.trim().length > 0);
-    }).length;
-  }, [preparedQuestions, answers]);
+    },
+    [answers]
+  );
 
+  const answeredCount = useMemo(
+    () => preparedQuestions.filter(isQuestionAnswered).length,
+    [preparedQuestions, isQuestionAnswered]
+  );
+
+  // Real-Time Presence Heartbeat -> Teacher Live Monitor
   const remainingSecondsRef = useRef(remainingSeconds);
   remainingSecondsRef.current = remainingSeconds;
 
@@ -196,7 +210,7 @@ export const TakeExamView: React.FC = () => {
         examId: exam.id,
         examTitle: exam.title,
         examCode: exam.code,
-        answeredCount: answeredCountLive,
+        answeredCount,
         totalQuestions: preparedQuestions.length,
         tabSwitches,
         remainingSeconds: remainingSecondsRef.current,
@@ -204,7 +218,6 @@ export const TakeExamView: React.FC = () => {
         startedAt: startedAtRef.current,
       });
     };
-
     sendBeat();
     const timer = setInterval(sendBeat, 5000);
     return () => clearInterval(timer);
@@ -213,7 +226,7 @@ export const TakeExamView: React.FC = () => {
     exam,
     studentName,
     studentClass,
-    answeredCountLive,
+    answeredCount,
     preparedQuestions.length,
     tabSwitches,
     reportExamPresence,
@@ -233,6 +246,81 @@ export const TakeExamView: React.FC = () => {
     };
   }, [started, reportExamPresence]);
 
+  const currentQuestion = preparedQuestions[activeIndex];
+
+  const setMultipleChoiceAnswer = useCallback(
+    (qId: string, optionId: string) => {
+      if (soundEnabled) playTone('select');
+      setAnswers((prev) => ({
+        ...prev,
+        [qId]: { questionId: qId, selectedOptionId: optionId },
+      }));
+    },
+    [soundEnabled]
+  );
+
+  // Keyboard shortcuts matching screenshot: 1..4 -> A..D, Enter -> Tiếp theo / Nộp bài, Esc -> Bỏ qua
+  useEffect(() => {
+    if (!started || !currentQuestion || showSubmitModal || showCheatWarning) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (activeIndex < preparedQuestions.length - 1) {
+          setActiveIndex((i) => i + 1);
+        } else {
+          setShowSubmitModal(true);
+        }
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        if (inInput && currentQuestion.type !== 'short_answer') return;
+        e.preventDefault();
+        if (activeIndex < preparedQuestions.length - 1) {
+          setActiveIndex((i) => i + 1);
+        } else {
+          setShowSubmitModal(true);
+        }
+        return;
+      }
+
+      if (inInput) return;
+
+      if (
+        currentQuestion.type === 'multiple_choice' &&
+        currentQuestion.options &&
+        ['1', '2', '3', '4'].includes(e.key)
+      ) {
+        const idx = Number(e.key) - 1;
+        if (currentQuestion.options[idx]) {
+          e.preventDefault();
+          setMultipleChoiceAnswer(currentQuestion.id, currentQuestion.options[idx].id);
+        }
+      } else if (e.key === 'ArrowRight' && activeIndex < preparedQuestions.length - 1) {
+        setActiveIndex((i) => i + 1);
+      } else if (e.key === 'ArrowLeft' && activeIndex > 0) {
+        setActiveIndex((i) => i - 1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    started,
+    currentQuestion,
+    activeIndex,
+    preparedQuestions.length,
+    showSubmitModal,
+    showCheatWarning,
+    setMultipleChoiceAnswer,
+  ]);
+
   if (!exam) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
@@ -246,6 +334,25 @@ export const TakeExamView: React.FC = () => {
       </div>
     );
   }
+
+  const startFreshAttempt = () => {
+    const qList = prepareExamQuestions(
+      exam.questions,
+      shuffleQOverride,
+      shuffleAOverride
+    );
+    setPreparedQuestions(qList);
+    setAnswers({});
+    setFlaggedIds({});
+    setActiveIndex(0);
+    setTabSwitches(0);
+    setElapsedSeconds(0);
+    setRemainingSeconds(exam.config.durationMinutes * 60);
+    liveSessionIdRef.current = generateId('live');
+    startedAtRef.current = new Date().toISOString();
+    submittedRef.current = false;
+    setStarted(true);
+  };
 
   const handleStartExam = (e: React.FormEvent) => {
     e.preventDefault();
@@ -273,82 +380,11 @@ export const TakeExamView: React.FC = () => {
     }
 
     setStoredStudentName(studentName.trim());
-    setUserClass(studentClass.trim() || '12A1');
-
-    // Prepare questions with optional shuffle for questions & answers
-    const qList = prepareExamQuestions(
-      exam.questions,
-      shuffleQOverride,
-      shuffleAOverride
-    );
-
-    setPreparedQuestions(qList);
-    setAnswers({});
-    setFlaggedIds({});
-    setTabSwitches(0);
-    setElapsedSeconds(0);
-    setRemainingSeconds(exam.config.durationMinutes * 60);
-    liveSessionIdRef.current = generateId('live');
-    startedAtRef.current = new Date().toISOString();
-    submittedRef.current = false;
-    setStarted(true);
+    setUserClass(studentClass.trim() || 'Tự do');
+    startFreshAttempt();
   };
 
-  const isQuestionAnswered = (q: Question): boolean => {
-    const a = answers[q.id];
-    if (!a) return false;
-    if (q.type === 'multiple_choice') return Boolean(a.selectedOptionId);
-    if (q.type === 'true_false') {
-      const sel = a.trueFalseSelections || {};
-      return Object.keys(sel).length > 0;
-    }
-    return Boolean(a.textAnswer && a.textAnswer.trim().length > 0);
-  };
-
-  const answeredCount = preparedQuestions.filter(isQuestionAnswered).length;
-  const unansweredCount = preparedQuestions.length - answeredCount;
-  const flaggedCount = Object.values(flaggedIds).filter(Boolean).length;
-
-  const setMultipleChoiceAnswer = (qId: string, optionId: string) => {
-    setAnswers((prev) => ({
-      ...prev,
-      [qId]: { questionId: qId, selectedOptionId: optionId },
-    }));
-  };
-
-  const setTrueFalseAnswer = (qId: string, itemId: string, val: boolean) => {
-    setAnswers((prev) => ({
-      ...prev,
-      [qId]: {
-        questionId: qId,
-        trueFalseSelections: {
-          ...(prev[qId]?.trueFalseSelections || {}),
-          [itemId]: val,
-        },
-      },
-    }));
-  };
-
-  const setShortTextAnswer = (qId: string, text: string) => {
-    setAnswers((prev) => ({
-      ...prev,
-      [qId]: { questionId: qId, textAnswer: text },
-    }));
-  };
-
-  const toggleFlag = (qId: string) => {
-    setFlaggedIds((prev) => ({ ...prev, [qId]: !prev[qId] }));
-  };
-
-  const jumpToQuestion = (index: number) => {
-    setActiveIndex(index);
-    if (displayMode === 'scroll') {
-      const el = document.getElementById(`exam-q-${index}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
-  // ==================== PHASE 1: PRE-EXAM ENTRY SCREEN (AZOTA GATE) ====================
+  // ==================== PHASE 1: PRE-EXAM ENTRY SCREEN ====================
   if (!started) {
     return (
       <div className="min-h-screen bg-[#F1F5F9] flex flex-col">
@@ -383,7 +419,6 @@ export const TakeExamView: React.FC = () => {
               <p className="mt-1.5 text-sm text-slate-500">{exam.description}</p>
             )}
 
-            {/* Info Grid */}
             <div className="mt-5 grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-center">
               <div>
                 <div className="text-xs text-slate-500">Thời gian</div>
@@ -391,7 +426,7 @@ export const TakeExamView: React.FC = () => {
                   <Clock className="h-4 w-4" />
                   {exam.config.durationMinutes > 0
                     ? `${exam.config.durationMinutes} phút`
-                    : 'Tự do'}
+                    : 'Không giới hạn'}
                 </div>
               </div>
               <div className="border-x border-slate-200">
@@ -414,7 +449,7 @@ export const TakeExamView: React.FC = () => {
               <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                 <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
                 <span>
-                  <strong>Lưu ý chống gian lận:</strong> Bài thi có bật giám sát chuyển tab. Vui lòng không rời khỏi màn hình làm bài trong suốt quá trình thi.
+                  <strong>Lưu ý chống gian lận:</strong> Bài thi có bật giám sát chuyển tab và đồng bộ trực tiếp tới giáo viên.
                 </span>
               </div>
             )}
@@ -470,7 +505,6 @@ export const TakeExamView: React.FC = () => {
                 </div>
               )}
 
-              {/* Shuffle Questions & Answers Options */}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
                 <label className="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-slate-700">
                   <span className="inline-flex items-center gap-1.5">
@@ -517,422 +551,245 @@ export const TakeExamView: React.FC = () => {
     );
   }
 
-  // ==================== PHASE 2: LIVE AZOTA EXAM TAKING UI ====================
-  const isLowTime = exam.config.durationMinutes > 0 && remainingSeconds <= 300;
-  const isCriticalTime = exam.config.durationMinutes > 0 && remainingSeconds <= 60;
+  // ==================== PHASE 2: UNIFIED AZOTA EXAM SCREEN (EXACT SCREENSHOT LAYOUT) ====================
+  if (!currentQuestion) return null;
 
-  const visibleQuestions =
-    displayMode === 'scroll'
-      ? preparedQuestions.map((q, idx) => ({ q, idx }))
-      : preparedQuestions[activeIndex]
-      ? [{ q: preparedQuestions[activeIndex], idx: activeIndex }]
-      : [];
+  const unansweredCount = preparedQuestions.length - answeredCount;
+  const flaggedCount = Object.values(flaggedIds).filter(Boolean).length;
+  const ans = answers[currentQuestion.id];
+  const isFlagged = Boolean(flaggedIds[currentQuestion.id]);
+
+  const timerText =
+    exam.config.durationMinutes > 0
+      ? formatTimeMMSS(remainingSeconds)
+      : 'Không giới hạn';
+  const timerUrgency =
+    exam.config.durationMinutes > 0 && remainingSeconds <= 60
+      ? 'critical'
+      : exam.config.durationMinutes > 0 && remainingSeconds <= 300
+      ? 'warning'
+      : 'normal';
+
+  const dots: QuestionDotItem[] = preparedQuestions.map((q, idx) => {
+    const answered = isQuestionAnswered(q);
+    const label =
+      q.type === 'multiple_choice'
+        ? q.options?.find((o) => o.id === answers[q.id]?.selectedOptionId)?.label
+        : undefined;
+    return {
+      id: q.id,
+      index: idx,
+      status: answered ? 'answered' : 'unanswered',
+      flagged: Boolean(flaggedIds[q.id]),
+      label,
+    };
+  });
+
+  const dividerLabel =
+    currentQuestion.type === 'multiple_choice'
+      ? 'Chọn một đáp án đúng'
+      : currentQuestion.type === 'true_false'
+      ? 'Chọn Đúng hoặc Sai cho mỗi mệnh đề'
+      : 'Nhập câu trả lời ngắn chính xác';
 
   return (
-    <div className="min-h-screen bg-[#F1F5F9] flex flex-col">
-      {/* AUTHENTIC AZOTA STICKY EXAM TOPBAR */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white shadow-xs">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 lg:px-6">
-          <div className="flex items-center gap-3 min-w-0">
-            <AzotaLogo collapsed dark />
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-extrabold text-slate-800 sm:text-base">
-                {exam.title}
-              </h1>
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-slate-700">{studentName}</span>
-                <span>•</span>
-                <span>Lớp {studentClass}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Center Live Countdown Timer */}
-          <div
-            className={`flex items-center gap-2 rounded-xl border px-3.5 py-1.5 font-mono text-base font-extrabold shadow-xs transition ${
-              isCriticalTime
-                ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse-soft'
-                : isLowTime
-                ? 'border-amber-300 bg-amber-50 text-amber-700'
-                : 'border-blue-200 bg-blue-50 text-[#1E40AF]'
-            }`}
-          >
-            <Clock className="h-4 w-4" />
-            <span>
-              {exam.config.durationMinutes > 0
-                ? formatTimeMMSS(remainingSeconds)
-                : formatTimeMMSS(elapsedSeconds)}
+    <>
+      <AzotaQuizShell
+        mode="exam"
+        studentDisplayName={studentName}
+        timerText={timerText}
+        timerUrgency={timerUrgency}
+        headerExtra={
+          exam.config.antiCheatMonitor && tabSwitches > 0 ? (
+            <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+              <ShieldAlert className="h-3 w-3" />
+              Rời tab: {tabSwitches}
             </span>
-          </div>
-
-          {/* Right Exam Controls */}
+          ) : null
+        }
+        isFlagged={isFlagged}
+        onToggleFlag={() =>
+          setFlaggedIds((prev) => ({ ...prev, [currentQuestion.id]: !prev[currentQuestion.id] }))
+        }
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((s) => !s)}
+        fontScale={fontScale}
+        onZoomIn={() => setFontScale((z) => Math.min(1.35, Number((z + 0.1).toFixed(2))))}
+        onZoomOut={() => setFontScale((z) => Math.max(0.85, Number((z - 0.1).toFixed(2))))}
+        onBack={() => setShowExitConfirm(true)}
+        onRestart={() => setShowRestartConfirm(true)}
+        currentIndex={activeIndex}
+        totalQuestions={preparedQuestions.length}
+        dots={dots}
+        onJumpTo={(idx) => setActiveIndex(idx)}
+        rightFooterActions={
           <div className="flex items-center gap-2">
-            {exam.config.antiCheatMonitor && (
-              <div
-                className={`hidden md:inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
-                  tabSwitches > 0
-                    ? 'border-rose-200 bg-rose-50 text-rose-700'
-                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                }`}
+            {activeIndex < preparedQuestions.length - 1 && (
+              <button
+                type="button"
+                onClick={() => setActiveIndex((i) => i + 1)}
+                className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-bold text-[#1E40AF] hover:bg-blue-100 transition"
               >
-                {tabSwitches > 0 ? (
-                  <>
-                    <ShieldAlert className="h-3.5 w-3.5" />
-                    Rời tab: {tabSwitches}
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Đang giám sát
-                  </>
-                )}
-              </div>
+                Câu tiếp theo
+              </button>
             )}
-
-            <div className="hidden sm:inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              <button
-                onClick={() => setDisplayMode('scroll')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
-                  displayMode === 'scroll'
-                    ? 'bg-white text-[#1E40AF] shadow-xs'
-                    : 'text-slate-500'
-                }`}
-                title="Xem toàn bộ câu hỏi dạng cuộn"
-              >
-                <LayoutList className="h-3.5 w-3.5" />
-                Tất cả
-              </button>
-              <button
-                onClick={() => setDisplayMode('single')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold ${
-                  displayMode === 'single'
-                    ? 'bg-white text-[#1E40AF] shadow-xs'
-                    : 'text-slate-500'
-                }`}
-                title="Xem từng câu một"
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                Từng câu
-              </button>
-            </div>
-
             <button
+              type="button"
               onClick={() => setShowSubmitModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E40AF] px-4 py-2 text-sm font-bold text-white shadow-sm hover:bg-[#1B3796] transition"
+              className="inline-flex min-w-[110px] items-center justify-center gap-1.5 rounded-lg bg-[#1E40AF] px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#1B3796] transition"
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-3.5 w-3.5" />
               Nộp bài
             </button>
           </div>
-        </div>
-      </header>
-
-      {/* MAIN SPLIT EXAM WORKSPACE (70% Exam Paper + 30% OMR Question Grid) */}
-      <div className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-5 p-4 lg:grid-cols-12 lg:p-6">
-        {/* Left/Center Exam Paper */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-4">
-          {visibleQuestions.map(({ q, idx }) => {
-            const ans = answers[q.id];
-            const isFlagged = Boolean(flaggedIds[q.id]);
-            const diff = DIFFICULTY_LABELS[q.difficulty];
-
-            return (
-              <div
-                key={q.id}
-                id={`exam-q-${idx}`}
-                className="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-lg bg-[#1E40AF] px-3 py-1 text-xs font-extrabold text-white">
-                      Câu {idx + 1}
-                    </span>
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-                      {q.points} điểm
-                    </span>
-                    <span
-                      className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${diff.bg} ${diff.color}`}
-                    >
-                      {diff.label}
-                    </span>
-                  </div>
-
-                  <button
-                    onClick={() => toggleFlag(q.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                      isFlagged
-                        ? 'border-amber-300 bg-amber-50 text-amber-700'
-                        : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Flag className="h-3.5 w-3.5" fill={isFlagged ? 'currentColor' : 'none'} />
-                    {isFlagged ? 'Đã đánh dấu' : 'Đánh dấu xem lại'}
-                  </button>
-                </div>
-
-                {/* Question Text */}
-                <p className="mt-4 whitespace-pre-line text-[15px] font-semibold leading-relaxed text-slate-800">
-                  {q.content}
-                </p>
-
-                {/* MULTIPLE CHOICE OPTIONS */}
-                {q.type === 'multiple_choice' && q.options && (
-                  <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {q.options.map((opt) => {
-                      const selected = ans?.selectedOptionId === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setMultipleChoiceAnswer(q.id, opt.id)}
-                          className={`group flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
-                            selected
-                              ? 'border-[#1E40AF] bg-blue-50/80 ring-1 ring-[#1E40AF]/25'
-                              : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/70'
-                          }`}
-                        >
-                          <span
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-extrabold transition ${
-                              selected
-                                ? 'bg-[#1E40AF] text-white shadow-xs'
-                                : 'bg-slate-100 text-slate-700 group-hover:bg-blue-100 group-hover:text-[#1E40AF]'
-                            }`}
-                          >
-                            {opt.label}
-                          </span>
-                          <span
-                            className={`pt-1 text-sm leading-snug ${
-                              selected ? 'font-semibold text-[#1E3A8A]' : 'text-slate-700'
-                            }`}
-                          >
-                            {opt.text}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* TRUE / FALSE 4-ITEM MATRIX (MOET 2025) */}
-                {q.type === 'true_false' && q.trueFalseItems && (
-                  <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
-                    <div className="grid grid-cols-12 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-500 border-b border-slate-200">
-                      <div className="col-span-8">Mệnh đề</div>
-                      <div className="col-span-2 text-center">Đúng</div>
-                      <div className="col-span-2 text-center">Sai</div>
-                    </div>
-                    <div className="divide-y divide-slate-100">
-                      {q.trueFalseItems.map((it) => {
-                        const val = ans?.trueFalseSelections?.[it.id];
-                        return (
-                          <div
-                            key={it.id}
-                            className="grid grid-cols-12 items-center px-4 py-3 text-sm"
-                          >
-                            <div className="col-span-8 pr-2 text-slate-700">
-                              <strong className="text-[#1E40AF]">{it.label})</strong> {it.text}
-                            </div>
-                            <div className="col-span-2 flex justify-center">
-                              <button
-                                type="button"
-                                onClick={() => setTrueFalseAnswer(q.id, it.id, true)}
-                                className={`h-8 w-14 rounded-lg border text-xs font-bold transition ${
-                                  val === true
-                                    ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
-                                    : 'border-slate-200 bg-white text-slate-500 hover:border-blue-300'
-                                }`}
-                              >
-                                Đúng
-                              </button>
-                            </div>
-                            <div className="col-span-2 flex justify-center">
-                              <button
-                                type="button"
-                                onClick={() => setTrueFalseAnswer(q.id, it.id, false)}
-                                className={`h-8 w-14 rounded-lg border text-xs font-bold transition ${
-                                  val === false
-                                    ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
-                                    : 'border-slate-200 bg-white text-slate-500 hover:border-blue-300'
-                                }`}
-                              >
-                                Sai
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* SHORT ANSWER INPUT */}
-                {q.type === 'short_answer' && (
-                  <div className="mt-4">
-                    <label className="mb-1.5 block text-xs font-bold text-slate-500">
-                      Nhập câu trả lời của bạn:
-                    </label>
-                    <input
-                      type="text"
-                      value={ans?.textAnswer || ''}
-                      onChange={(e) => setShortTextAnswer(q.id, e.target.value)}
-                      placeholder="Nhập đáp án ngắn (VD: 8 hoặc 50)..."
-                      className="w-full max-w-md rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-bold text-[#1E40AF] focus:border-[#1E40AF] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {/* Single-question Next/Prev navigation */}
-          {displayMode === 'single' && (
-            <div className="flex items-center justify-between pt-2">
-              <button
-                onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
-                disabled={activeIndex === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-4 w-4" />
-                Câu trước
-              </button>
-              <span className="text-xs font-semibold text-slate-500">
-                Câu {activeIndex + 1} / {preparedQuestions.length}
+        }
+      >
+        {/* Question Card Content (Exact Screenshot Style) */}
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[1em] font-extrabold text-slate-900">
+                Câu {activeIndex + 1}
               </span>
-              <button
-                onClick={() =>
-                  setActiveIndex((i) => Math.min(preparedQuestions.length - 1, i + 1))
-                }
-                disabled={activeIndex === preparedQuestions.length - 1}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E40AF] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1B3796] disabled:opacity-40"
-              >
-                Câu tiếp theo
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* STICKY RIGHT COLUMN: AZOTA QUESTION GRID / OMR SHEET */}
-        <aside className="lg:col-span-4 xl:col-span-3">
-          <div className="sticky top-20 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-slate-800 text-sm">
-                Danh sách câu hỏi
-              </h3>
-              <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-extrabold text-[#1E40AF]">
-                {answeredCount}/{preparedQuestions.length}
+              <span className="text-xs font-medium text-slate-400">
+                {currentQuestion.points} điểm
               </span>
             </div>
+            <p className="whitespace-pre-line text-[0.95em] leading-relaxed text-slate-700">
+              {currentQuestion.content}
+            </p>
+          </div>
 
-            {/* Progress bar */}
-            <div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className="h-full rounded-full bg-[#1E40AF] transition-all duration-300"
-                  style={{
-                    width: `${
-                      preparedQuestions.length > 0
-                        ? (answeredCount / preparedQuestions.length) * 100
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-[#1E40AF]" />
-                  Đã làm ({answeredCount})
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-xs border border-slate-300 bg-white" />
-                  Chưa làm ({unansweredCount})
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" />
-                  Cờ ({flaggedCount})
-                </span>
-              </div>
-            </div>
+          {/* Signature Horizontal Divider */}
+          <div className="flex items-center gap-3 py-1">
+            <div className="h-px flex-1 bg-slate-100" />
+            <span className="text-xs font-semibold text-slate-600">{dividerLabel}</span>
+            <div className="h-px flex-1 bg-slate-100" />
+          </div>
 
-            {/* OMR Filter Pills */}
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 text-[11px] font-semibold">
-              <button
-                onClick={() => setOmrFilter('all')}
-                className={`rounded-md py-1 transition ${
-                  omrFilter === 'all' ? 'bg-white text-[#1E40AF] shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                Tất cả
-              </button>
-              <button
-                onClick={() => setOmrFilter('unanswered')}
-                className={`rounded-md py-1 transition ${
-                  omrFilter === 'unanswered'
-                    ? 'bg-white text-[#1E40AF] shadow-xs'
-                    : 'text-slate-500'
-                }`}
-              >
-                Chưa làm
-              </button>
-              <button
-                onClick={() => setOmrFilter('flagged')}
-                className={`rounded-md py-1 transition ${
-                  omrFilter === 'flagged'
-                    ? 'bg-white text-[#1E40AF] shadow-xs'
-                    : 'text-slate-500'
-                }`}
-              >
-                Đánh dấu
-              </button>
-            </div>
-
-            {/* Numbered OMR Grid */}
-            <div className="grid grid-cols-5 gap-2 max-h-[340px] overflow-y-auto pr-1">
-              {preparedQuestions.map((q, idx) => {
-                const answered = isQuestionAnswered(q);
-                const flagged = Boolean(flaggedIds[q.id]);
-                if (omrFilter === 'unanswered' && answered) return null;
-                if (omrFilter === 'flagged' && !flagged) return null;
-
-                const selectedOptLabel =
-                  q.type === 'multiple_choice'
-                    ? q.options?.find((o) => o.id === answers[q.id]?.selectedOptionId)?.label
-                    : undefined;
-
+          {/* MULTIPLE CHOICE VERTICAL CIRCLE + PILL ROWS */}
+          {currentQuestion.type === 'multiple_choice' && currentQuestion.options && (
+            <div className="space-y-3">
+              {currentQuestion.options.map((opt) => {
+                const selected = ans?.selectedOptionId === opt.id;
                 return (
                   <button
-                    key={q.id}
-                    onClick={() => jumpToQuestion(idx)}
-                    className={`relative flex h-11 flex-col items-center justify-center rounded-xl border text-xs font-bold transition ${
-                      answered
-                        ? 'border-[#1E40AF] bg-[#1E40AF] text-white shadow-xs'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:bg-blue-50'
-                    } ${flagged ? 'ring-2 ring-amber-400 ring-offset-1' : ''}`}
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMultipleChoiceAnswer(currentQuestion.id, opt.id)}
+                    className="group flex w-full items-center gap-3 text-left transition"
                   >
-                    <span>{idx + 1}</span>
-                    {selectedOptLabel && (
-                      <span className="text-[9px] font-extrabold text-blue-100 leading-none">
-                        {selectedOptLabel}
-                      </span>
-                    )}
-                    {flagged && (
-                      <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-white" />
-                    )}
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold transition ${
+                        selected
+                          ? 'border-[#1E40AF] bg-[#1E40AF] text-white shadow-xs'
+                          : 'border-slate-300 bg-white text-slate-800 group-hover:border-[#1E40AF] group-hover:text-[#1E40AF]'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-lg border px-4 py-2 text-[0.92em] leading-snug shadow-[0_1px_1px_rgba(15,23,42,0.02)] transition ${
+                        selected
+                          ? 'border-[#1E40AF] bg-blue-50/70 text-[#1E3A8A] font-semibold ring-1 ring-[#1E40AF]/20'
+                          : 'border-slate-200/90 bg-white text-slate-700 group-hover:border-[#1E40AF]/60 group-hover:bg-blue-50/30'
+                      }`}
+                    >
+                      {opt.text}
+                    </span>
                   </button>
                 );
               })}
             </div>
+          )}
 
-            <button
-              onClick={() => setShowSubmitModal(true)}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#1B3796] transition"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Hoàn thành & Nộp bài
-            </button>
-          </div>
-        </aside>
-      </div>
+          {/* TRUE / FALSE 4-ITEM MATRIX */}
+          {currentQuestion.type === 'true_false' && currentQuestion.trueFalseItems && (
+            <div className="space-y-2.5">
+              {currentQuestion.trueFalseItems.map((it) => {
+                const val = ans?.trueFalseSelections?.[it.id];
+                return (
+                  <div
+                    key={it.id}
+                    className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="text-[0.92em] text-slate-800">
+                      <strong className="text-[#1E40AF]">{it.label})</strong> {it.text}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [currentQuestion.id]: {
+                              questionId: currentQuestion.id,
+                              trueFalseSelections: {
+                                ...(prev[currentQuestion.id]?.trueFalseSelections || {}),
+                                [it.id]: true,
+                              },
+                            },
+                          }))
+                        }
+                        className={`rounded-lg border px-3.5 py-1.5 text-xs font-bold transition ${
+                          val === true
+                            ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-blue-300'
+                        }`}
+                      >
+                        Đúng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAnswers((prev) => ({
+                            ...prev,
+                            [currentQuestion.id]: {
+                              questionId: currentQuestion.id,
+                              trueFalseSelections: {
+                                ...(prev[currentQuestion.id]?.trueFalseSelections || {}),
+                                [it.id]: false,
+                              },
+                            },
+                          }))
+                        }
+                        className={`rounded-lg border px-3.5 py-1.5 text-xs font-bold transition ${
+                          val === false
+                            ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-blue-300'
+                        }`}
+                      >
+                        Sai
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* SHORT ANSWER INPUT */}
+          {currentQuestion.type === 'short_answer' && (
+            <div>
+              <input
+                type="text"
+                value={ans?.textAnswer || ''}
+                onChange={(e) =>
+                  setAnswers((prev) => ({
+                    ...prev,
+                    [currentQuestion.id]: {
+                      questionId: currentQuestion.id,
+                      textAnswer: e.target.value,
+                    },
+                  }))
+                }
+                placeholder="Nhập đáp án ngắn của bạn..."
+                className="w-full max-w-md rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-[#1E40AF] focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/15"
+              />
+            </div>
+          )}
+        </div>
+      </AzotaQuizShell>
 
       {/* ANTI-CHEAT WARNING MODAL */}
       {showCheatWarning && (
@@ -945,8 +802,8 @@ export const TakeExamView: React.FC = () => {
               Cảnh báo giám sát phòng thi!
             </h3>
             <p className="mt-2 text-sm text-slate-600">
-              Hệ thống Azota ghi nhận bạn vừa chuyển tab hoặc rời khỏi màn hình làm bài (
-              <strong className="text-rose-600">Lần thứ {tabSwitches}</strong>). Hành động này sẽ được báo cáo trong kết quả gửi giáo viên.
+              Hệ thống Azota ghi nhận bạn vừa rời khỏi màn hình làm bài (
+              <strong className="text-rose-600">Lần thứ {tabSwitches}</strong>). Cảnh báo này đã được đồng bộ tới giáo viên.
             </p>
             <button
               onClick={() => setShowCheatWarning(false)}
@@ -981,7 +838,7 @@ export const TakeExamView: React.FC = () => {
                   Xác nhận nộp bài thi?
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Sau khi nộp bài, bạn không thể thay đổi đáp án đã chọn.
+                  Sau khi nộp bài, kết quả sẽ được chấm và gửi ngay cho giáo viên.
                 </p>
               </div>
             </div>
@@ -1004,18 +861,12 @@ export const TakeExamView: React.FC = () => {
                 </div>
               </div>
               <div>
-                <div className="text-slate-400">Cắm cờ</div>
+                <div className="text-slate-400">Đánh dấu</div>
                 <div className="mt-0.5 text-base font-extrabold text-amber-600">
                   {flaggedCount}
                 </div>
               </div>
             </div>
-
-            {unansweredCount > 0 && (
-              <p className="mt-3 text-xs font-medium text-amber-700">
-                Bạn vẫn còn {unansweredCount} câu chưa trả lời. Bạn có chắc muốn nộp bài ngay không?
-              </p>
-            )}
 
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -1037,6 +888,70 @@ export const TakeExamView: React.FC = () => {
           </div>
         </div>
       )}
-    </div>
+
+      {/* CONFIRM RESTART MODAL */}
+      {showRestartConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-extrabold text-slate-900">
+              Bắt đầu làm lại bài thi?
+            </h3>
+            <p className="text-xs text-slate-600">
+              Toàn bộ đáp án bạn đã chọn sẽ được xóa và thời gian sẽ đặt lại từ đầu.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowRestartConfirm(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={() => {
+                  setShowRestartConfirm(false);
+                  startFreshAttempt();
+                  notify('Đã đặt lại bài thi từ Câu 1', 'info');
+                }}
+                className="rounded-xl bg-[#1E40AF] px-4 py-2 text-xs font-bold text-white"
+              >
+                Bắt đầu lại
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRM EXIT MODAL */}
+      {showExitConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-extrabold text-slate-900">
+              Thoát khỏi phòng thi?
+            </h3>
+            <p className="text-xs text-slate-600">
+              Bài làm chưa nộp sẽ không được lưu. Bạn có chắc muốn quay lại danh sách đề thi không?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowExitConfirm(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+              >
+                Ở lại làm tiếp
+              </button>
+              <button
+                onClick={() => {
+                  setShowExitConfirm(false);
+                  reportExamPresence({ sessionId: liveSessionIdRef.current, status: 'leave' });
+                  setView('exam_center');
+                }}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white"
+              >
+                Thoát phòng thi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 };

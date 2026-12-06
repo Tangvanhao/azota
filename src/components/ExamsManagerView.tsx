@@ -34,6 +34,9 @@ const FOLDER_COLORS = ['#1E40AF', '#0284C7', '#059669', '#D97706', '#7C3AED', '#
 
 export const ExamsManagerView: React.FC = () => {
   const {
+    isTeacher,
+    canDeleteExam,
+    canEditExam,
     exams,
     folders,
     submissions,
@@ -166,30 +169,34 @@ export const ExamsManagerView: React.FC = () => {
               </button>
             </div>
 
-            <button
-              onClick={() => setFolderModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:border-blue-300 hover:text-[#1E40AF] transition"
-            >
-              <FolderPlus className="h-4 w-4" />
-              Tạo thư mục
-            </button>
+            {isTeacher && (
+              <>
+                <button
+                  onClick={() => setFolderModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:border-blue-300 hover:text-[#1E40AF] transition"
+                >
+                  <FolderPlus className="h-4 w-4" />
+                  Tạo thư mục
+                </button>
 
-            <button
-              onClick={() => openCreateExam(undefined, 'import')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-[#1E40AF] hover:bg-blue-100 transition"
-              title="Tải file Word (.docx) có dòng đáp án tô đậm để tạo đề tự động"
-            >
-              <FileText className="h-4 w-4" />
-              Nhập file tô đậm
-            </button>
+                <button
+                  onClick={() => openCreateExam(undefined, 'import')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-[#1E40AF] hover:bg-blue-100 transition"
+                  title="Tải file Word (.docx) có dòng đáp án tô đậm để tạo đề tự động"
+                >
+                  <FileText className="h-4 w-4" />
+                  Nhập file tô đậm
+                </button>
 
-            <button
-              onClick={() => openCreateExam()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-[#1B3796] transition"
-            >
-              <FilePlus2 className="h-4 w-4" />
-              Tạo đề
-            </button>
+                <button
+                  onClick={() => openCreateExam()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-[#1B3796] transition"
+                >
+                  <FilePlus2 className="h-4 w-4" />
+                  Tạo đề
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -248,16 +255,18 @@ export const ExamsManagerView: React.FC = () => {
                     {count}
                   </span>
                 </button>
-                <button
-                  onClick={() => {
-                    if (selectedFolderId === folder.id) setSelectedFolderId('all');
-                    deleteFolder(folder.id);
-                  }}
-                  className="ml-1 hidden rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex"
-                  title="Xóa thư mục"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                {isTeacher && (
+                  <button
+                    onClick={() => {
+                      if (selectedFolderId === folder.id) setSelectedFolderId('all');
+                      deleteFolder(folder.id);
+                    }}
+                    className="ml-1 hidden rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 group-hover:inline-flex"
+                    title="Xóa thư mục"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -274,15 +283,19 @@ export const ExamsManagerView: React.FC = () => {
             Chưa tìm thấy đề thi nào phù hợp
           </h4>
           <p className="mt-1 text-sm text-slate-500">
-            Bạn có thể đổi bộ lọc hoặc bấm nút "Tạo đề" để tạo đề thi mới ngay lập tức.
+            {isTeacher
+              ? 'Bạn có thể đổi bộ lọc hoặc bấm nút "Tạo đề" để tạo đề thi mới ngay lập tức.'
+              : 'Bạn có thể đổi bộ lọc tìm kiếm để xem các đề thi đang mở.'}
           </p>
-          <button
-            onClick={() => openCreateExam()}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#1E40AF] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1B3796] transition"
-          >
-            <FilePlus2 className="h-4 w-4" />
-            Tạo đề thi mới
-          </button>
+          {isTeacher && (
+            <button
+              onClick={() => openCreateExam()}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#1E40AF] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1B3796] transition"
+            >
+              <FilePlus2 className="h-4 w-4" />
+              Tạo đề thi mới
+            </button>
+          )}
         </div>
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -328,6 +341,14 @@ export const ExamsManagerView: React.FC = () => {
                 <h4 className="mt-3 line-clamp-2 text-[15px] font-bold text-slate-800 leading-snug">
                   {exam.title}
                 </h4>
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>Tác giả: <strong className="text-slate-700">{exam.authorName}</strong></span>
+                  {canDeleteExam(exam) && (
+                    <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold text-[#1E40AF]">
+                      Đề của bạn
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 line-clamp-2 text-xs text-slate-500 flex-1">
                   {exam.description || 'Đề thi trắc nghiệm & tự luận trực tuyến trên Azota.'}
                 </p>
@@ -390,36 +411,51 @@ export const ExamsManagerView: React.FC = () => {
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => openEditExam(exam.id)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1E40AF]"
-                      title="Chỉnh sửa đề thi"
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => duplicateExam(exam.id)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1E40AF]"
-                      title="Nhân bản đề thi"
-                    >
-                      <Copy className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => toggleExamPublish(exam.id)}
-                      className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-emerald-600"
-                      title={exam.status === 'published' ? 'Chuyển về bản nháp' : 'Xuất bản đề'}
-                    >
-                      <Globe className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => deleteExam(exam.id)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      title="Xóa đề thi"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
+                  {isTeacher && (
+                    <div className="flex items-center gap-1">
+                      {canEditExam(exam) && (
+                        <button
+                          onClick={() => openEditExam(exam.id)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1E40AF]"
+                          title="Chỉnh sửa đề thi của bạn"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => duplicateExam(exam.id)}
+                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#1E40AF]"
+                        title="Nhân bản thành đề của bạn"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </button>
+                      {canEditExam(exam) && (
+                        <button
+                          onClick={() => toggleExamPublish(exam.id)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-emerald-600"
+                          title={exam.status === 'published' ? 'Chuyển về bản nháp' : 'Xuất bản đề'}
+                        >
+                          <Globe className="h-4 w-4" />
+                        </button>
+                      )}
+                      {canDeleteExam(exam) ? (
+                        <button
+                          onClick={() => deleteExam(exam.id)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          title="Xóa đề thi của bạn"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      ) : (
+                        <span
+                          className="inline-flex cursor-not-allowed rounded-lg p-1.5 text-slate-300"
+                          title={`Chỉ ${exam.authorName} (giáo viên tạo đề) mới có quyền xóa`}
+                        >
+                          <Lock className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -485,13 +521,15 @@ export const ExamsManagerView: React.FC = () => {
                       >
                         Luyện
                       </button>
-                      <button
-                        onClick={() => openEditExam(exam.id)}
-                        className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
-                        title="Sửa"
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
+                      {isTeacher && canEditExam(exam) && (
+                        <button
+                          onClick={() => openEditExam(exam.id)}
+                          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                          title="Sửa đề của bạn"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                      )}
                       <button
                         onClick={() => setShareExam(exam)}
                         className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
@@ -499,13 +537,15 @@ export const ExamsManagerView: React.FC = () => {
                       >
                         <QrCode className="h-4 w-4" />
                       </button>
-                      <button
-                        onClick={() => deleteExam(exam.id)}
-                        className="rounded-lg p-1.5 text-slate-400 hover:text-rose-600"
-                        title="Xóa"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {isTeacher && canDeleteExam(exam) && (
+                        <button
+                          onClick={() => deleteExam(exam.id)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:text-rose-600"
+                          title="Xóa đề của bạn"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

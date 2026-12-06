@@ -110,6 +110,7 @@ function createBlankQuestion(type: QuestionType, subject: string): Question {
 
 export const CreateExamView: React.FC = () => {
   const {
+    currentUser,
     exams,
     folders,
     userName,
@@ -471,7 +472,8 @@ export const CreateExamView: React.FC = () => {
         folderId,
         status: 'published',
         questions: cleanQuestions.map((q) => ({ ...q, subject })),
-        authorName: existingExam?.authorName || userName,
+        authorId: existingExam?.authorId || currentUser?.id || '',
+        authorName: existingExam?.authorName || currentUser?.fullName || userName,
         createdAt: existingExam?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         config: {
@@ -530,7 +532,8 @@ export const CreateExamView: React.FC = () => {
       folderId,
       status,
       questions: validQuestions.map((q) => ({ ...q, subject })),
-      authorName: existingExam?.authorName || userName,
+      authorId: existingExam?.authorId || currentUser?.id || '',
+      authorName: existingExam?.authorName || currentUser?.fullName || userName,
       createdAt: existingExam?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       config: {

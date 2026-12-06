@@ -85,6 +85,11 @@ interface AzotaContextValue {
   logout: () => void;
   loginDemoAccount: (role: UserRole) => void;
 
+  // Permissions
+  isTeacher: boolean;
+  canDeleteExam: (exam: Exam) => boolean;
+  canEditExam: (exam: Exam) => boolean;
+
   // Profile / Role
   role: UserRole;
   setRole: (role: UserRole) => void;
@@ -160,7 +165,7 @@ const STORAGE_KEYS = {
   STUDENT_NAME: 'azota_clone_student_name_v1',
   USER_CLASS: 'azota_clone_userclass_v1',
   ACCOUNTS: 'azota_clone_accounts_v1',
-  CURRENT_USER_ID: 'azota_clone_current_user_id_v1',
+  CURRENT_USER_ID: 'azota_clone_current_user_id_v2',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -179,13 +184,14 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [accounts, setAccounts] = useState<UserAccount[]>(() =>
     readStorage<UserAccount[]>(STORAGE_KEYS.ACCOUNTS, SEED_ACCOUNTS)
   );
+  // Start logged out (no account selected) on initial visit
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
-      if (raw === null) return SEED_ACCOUNTS[0].id;
+      if (!raw) return null;
       return JSON.parse(raw) as string | null;
     } catch {
-      return SEED_ACCOUNTS[0].id;
+      return null;
     }
   });
   const [authModalMode, setAuthModalMode] = useState<'none' | 'login' | 'register'>('none');
@@ -195,28 +201,46 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [accounts, currentUserId]
   );
 
-  const [role, setRoleState] = useState<UserRole>(() =>
-    readStorage<UserRole>(STORAGE_KEYS.ROLE, 'teacher')
-  );
+  const [, setRoleState] = useState<UserRole>(() => {
+    if (!currentUserId) return 'student';
+    return readStorage<UserRole>(STORAGE_KEYS.ROLE, 'student');
+  });
   const [teacherName, setTeacherNameState] = useState<string>(() =>
-    readStorage<string>(STORAGE_KEYS.TEACHER_NAME, 'Thầy Nguyễn Minh Khôi')
+    readStorage<string>(STORAGE_KEYS.TEACHER_NAME, '')
   );
   const [studentName, setStudentNameState] = useState<string>(() =>
-    readStorage<string>(STORAGE_KEYS.STUDENT_NAME, 'Nguyễn Hoàng Bảo Anh')
+    readStorage<string>(STORAGE_KEYS.STUDENT_NAME, '')
   );
   const [userClass, setUserClassState] = useState<string>(() =>
-    readStorage<string>(STORAGE_KEYS.USER_CLASS, '12A1')
+    readStorage<string>(STORAGE_KEYS.USER_CLASS, '')
   );
 
-  const userName = currentUser
-    ? currentUser.role === role
-      ? currentUser.fullName
-      : role === 'teacher'
-      ? teacherName
-      : studentName
-    : role === 'teacher'
-    ? teacherName
-    : studentName;
+  // Sync role strictly with currentUser when signed in; guest defaults to student (non-teacher)
+  const effectiveRole: UserRole = currentUser ? currentUser.role : 'student';
+  const isTeacher = Boolean(currentUser && currentUser.role === 'teacher');
+
+  const userName = currentUser ? currentUser.fullName : '';
+
+  const canDeleteExam = useCallback(
+    (exam: Exam): boolean => {
+      if (!currentUser || currentUser.role !== 'teacher') return false;
+      if (exam.authorId) {
+        return exam.authorId === currentUser.id;
+      }
+      return (
+        exam.authorName.trim().toLowerCase() ===
+        currentUser.fullName.trim().toLowerCase()
+      );
+    },
+    [currentUser]
+  );
+
+  const canEditExam = useCallback(
+    (exam: Exam): boolean => {
+      return canDeleteExam(exam);
+    },
+    [canDeleteExam]
+  );
 
   const [exams, setExams] = useState<Exam[]>(() =>
     readStorage<Exam[]>(STORAGE_KEYS.EXAMS, SEED_EXAMS)
@@ -241,8 +265,8 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [liveSessions, setLiveSessions] = useState<LiveExamSession[]>([]);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const clientIdRef = useRef<string | null>(null);
-  const roleRef = useRef<UserRole>(role);
-  roleRef.current = role;
+  const roleRef = useRef<UserRole>(effectiveRole);
+  roleRef.current = effectiveRole;
 
   // Keep latest state in refs for initial server bootstrap
   const examsRef = useRef(exams);
@@ -317,7 +341,10 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     setSyncStatus('connecting');
-    const qs = new URLSearchParams({ role, name: userName }).toString();
+    const qs = new URLSearchParams({
+      role: effectiveRole,
+      name: userName || 'Khách',
+    }).toString();
     const es = new EventSource(`/api/events?${qs}`);
 
     es.addEventListener('connected', (ev: MessageEvent) => {
@@ -470,7 +497,7 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       es.close();
     };
-  }, [role, userName, notify]);
+  }, [effectiveRole, userName, notify]);
 
   // Same-browser tab sync fallback (works even if server is offline)
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -502,16 +529,17 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const setRole = (newRole: UserRole) => {
+    if (!currentUser || currentUser.role !== newRole) {
+      notify(
+        newRole === 'teacher'
+          ? 'Vui lòng đăng nhập tài khoản Giáo viên để sử dụng không gian Giáo viên'
+          : 'Vui lòng đăng nhập tài khoản Học sinh để sử dụng không gian Học sinh',
+        'info'
+      );
+      setAuthModalMode('login');
+      return;
+    }
     setRoleState(newRole);
-    try {
-      localStorage.setItem(STORAGE_KEYS.ROLE, JSON.stringify(newRole));
-    } catch {}
-    notify(
-      newRole === 'teacher'
-        ? 'Đã chuyển sang không gian Giáo viên'
-        : 'Đã chuyển sang không gian Học sinh',
-      'info'
-    );
   };
 
   const setStudentName = (name: string) => {
@@ -621,6 +649,11 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     prefillQuestions?: Question[],
     initialTab: 'editor' | 'import' | 'config' = 'editor'
   ) => {
+    if (!currentUser || currentUser.role !== 'teacher') {
+      notify('Vui lòng đăng nhập tài khoản Giáo viên để tạo đề thi!', 'warning');
+      setAuthModalMode('login');
+      return;
+    }
     setEditingExamId(null);
     setPendingExamQuestions(prefillQuestions ?? null);
     setCreateExamInitialTab(initialTab);
@@ -628,6 +661,16 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const openEditExam = (examId: string) => {
+    const target = exams.find((e) => e.id === examId);
+    if (!target) return;
+    if (!canEditExam(target)) {
+      notify(
+        `Chỉ giáo viên tạo ra đề thi này (${target.authorName}) mới có quyền chỉnh sửa!`,
+        'warning'
+      );
+      if (!currentUser) setAuthModalMode('login');
+      return;
+    }
     setEditingExamId(examId);
     setPendingExamQuestions(null);
     setCreateExamInitialTab('editor');
@@ -682,10 +725,25 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const saveExam = (exam: Exam) => {
+    if (!currentUser || currentUser.role !== 'teacher') {
+      notify('Vui lòng đăng nhập tài khoản Giáo viên để lưu hoặc xuất bản đề thi!', 'warning');
+      setAuthModalMode('login');
+      return;
+    }
+    const existing = exams.find((e) => e.id === exam.id);
+    if (existing && !canEditExam(existing)) {
+      notify(
+        `Chỉ giáo viên tạo ra đề thi này (${existing.authorName}) mới có quyền chỉnh sửa!`,
+        'error'
+      );
+      return;
+    }
     const nowIso = new Date().toISOString();
     const updated: Exam = {
       ...exam,
-      createdAt: exam.createdAt || nowIso,
+      authorId: existing?.authorId || currentUser.id,
+      authorName: existing?.authorName || currentUser.fullName,
+      createdAt: existing?.createdAt || exam.createdAt || nowIso,
       updatedAt: nowIso,
     };
     setExams((prev) => {
@@ -694,18 +752,43 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? prev.map((e) => (e.id === exam.id ? updated : e))
         : [updated, ...prev];
     });
-    apiSaveExam(updated, userName, clientIdRef.current);
+    apiSaveExam(updated, currentUser.fullName, clientIdRef.current, currentUser.id);
     channelRef.current?.postMessage({ type: 'exam_upserted', exam: updated });
   };
 
   const deleteExam = (examId: string) => {
+    const target = exams.find((e) => e.id === examId);
+    if (!target) return;
+    if (!canDeleteExam(target)) {
+      notify(
+        `Chỉ giáo viên tạo ra đề thi này (${target.authorName}) mới có quyền xóa!`,
+        'error'
+      );
+      if (!currentUser) setAuthModalMode('login');
+      return;
+    }
     setExams((prev) => prev.filter((e) => e.id !== examId));
-    apiDeleteExam(examId, clientIdRef.current);
+    apiDeleteExam(examId, clientIdRef.current, {
+      id: currentUser!.id,
+      role: currentUser!.role,
+      name: currentUser!.fullName,
+    }).then((res) => {
+      if (!res.ok) {
+        // Restore if server rejected
+        setExams((prev) => (prev.some((e) => e.id === target.id) ? prev : [target, ...prev]));
+        notify(res.error || 'Không có quyền xóa đề thi này!', 'error');
+      }
+    });
     channelRef.current?.postMessage({ type: 'exam_deleted', examId });
-    notify('Đã xóa đề thi khỏi hệ thống', 'info');
+    notify('Đã xóa đề thi của bạn khỏi hệ thống', 'info');
   };
 
   const duplicateExam = (examId: string) => {
+    if (!currentUser || currentUser.role !== 'teacher') {
+      notify('Vui lòng đăng nhập tài khoản Giáo viên để nhân bản đề thi!', 'warning');
+      setAuthModalMode('login');
+      return;
+    }
     const src = exams.find((e) => e.id === examId);
     if (!src) return;
     const clone: Exam = {
@@ -713,25 +796,34 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id: generateId('exam'),
       code: `AZ-COPY${Math.floor(100 + Math.random() * 900)}`,
       title: `${src.title} (Bản sao)`,
+      authorId: currentUser.id,
+      authorName: currentUser.fullName,
       status: 'draft',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     setExams((prev) => [clone, ...prev]);
-    apiSaveExam(clone, userName, clientIdRef.current);
-    notify('Đã nhân bản đề thi thành công');
+    apiSaveExam(clone, currentUser.fullName, clientIdRef.current, currentUser.id);
+    notify('Đã nhân bản đề thi thành bản sao của bạn');
   };
 
   const toggleExamPublish = (examId: string) => {
     const target = exams.find((e) => e.id === examId);
     if (!target) return;
+    if (!canEditExam(target)) {
+      notify(
+        `Chỉ giáo viên tạo ra đề thi này (${target.authorName}) mới có quyền đổi trạng thái xuất bản!`,
+        'warning'
+      );
+      return;
+    }
     const nextExam: Exam = {
       ...target,
       status: target.status === 'published' ? 'draft' : 'published',
       updatedAt: new Date().toISOString(),
     };
     setExams((prev) => prev.map((e) => (e.id === examId ? nextExam : e)));
-    apiSaveExam(nextExam, userName, clientIdRef.current);
+    apiSaveExam(nextExam, currentUser!.fullName, clientIdRef.current, currentUser!.id);
     channelRef.current?.postMessage({ type: 'exam_upserted', exam: nextExam });
     notify(
       nextExam.status === 'published'
@@ -837,7 +929,7 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       submissions: freshSubs,
       accounts: SEED_ACCOUNTS,
     });
-    applySignedInUser(SEED_ACCOUNTS[0]);
+    setCurrentUserId(null);
     notify('Đã khôi phục toàn bộ dữ liệu mẫu Azota và đồng bộ lên server', 'info');
   };
 
@@ -872,7 +964,10 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         register,
         logout,
         loginDemoAccount,
-        role,
+        isTeacher,
+        canDeleteExam,
+        canEditExam,
+        role: effectiveRole,
         setRole,
         userName,
         teacherName,

@@ -341,9 +341,12 @@ const server = http.createServer(async (req, res) => {
       const nowIso = new Date().toISOString();
       const idx = state.exams.findIndex((e) => e.id === exam.id);
       const isNew = idx === -1;
+      const existing = isNew ? null : state.exams[idx];
       const savedExam = {
         ...exam,
-        createdAt: isNew ? exam.createdAt || nowIso : state.exams[idx].createdAt,
+        authorId: isNew ? exam.authorId || body.requesterId || '' : existing.authorId || exam.authorId || '',
+        authorName: isNew ? exam.authorName || actor : existing.authorName || exam.authorName || actor,
+        createdAt: isNew ? exam.createdAt || nowIso : existing.createdAt,
         updatedAt: nowIso,
       };
 
@@ -365,17 +368,40 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, exam: savedExam });
     }
 
-    // Delete Exam
+    // Delete Exam — STRICTLY only the teacher who created the exam can delete it!
     if (method === 'DELETE' && pathname.startsWith('/api/exams/')) {
       const examId = decodeURIComponent(pathname.slice('/api/exams/'.length));
       const clientId = reqUrl.searchParams.get('clientId') || null;
-      const removed = state.exams.find((e) => e.id === examId);
+      const requesterId = (reqUrl.searchParams.get('requesterId') || '').trim();
+      const requesterRole = (reqUrl.searchParams.get('requesterRole') || '').trim();
+      const requesterName = (reqUrl.searchParams.get('requesterName') || '').trim();
+
+      const target = state.exams.find((e) => e.id === examId);
+      if (!target) {
+        return sendJson(res, 404, { error: 'Không tìm thấy đề thi.' });
+      }
+
+      const isCreatorTeacher =
+        requesterRole === 'teacher' &&
+        Boolean(requesterId) &&
+        (target.authorId
+          ? target.authorId === requesterId
+          : target.authorName &&
+            requesterName &&
+            target.authorName.trim().toLowerCase() === requesterName.toLowerCase());
+
+      if (!isCreatorTeacher) {
+        return sendJson(res, 403, {
+          error: 'Chỉ giáo viên tạo ra đề thi này mới có quyền xóa!',
+        });
+      }
+
       state.exams = state.exams.filter((e) => e.id !== examId);
       scheduleSave();
 
       broadcastEvent('exam_deleted', {
         examId,
-        examTitle: removed?.title || '',
+        examTitle: target.title || '',
         clientId,
       });
 

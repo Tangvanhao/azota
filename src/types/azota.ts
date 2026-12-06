@@ -76,6 +76,7 @@ export interface Exam {
   status: 'published' | 'draft';
   questions: Question[];
   config: ExamConfig;
+  authorId?: string;
   authorName: string;
   createdAt: string;
   updatedAt: string;

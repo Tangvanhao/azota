@@ -37,15 +37,38 @@ export function apiReset(payload: {
   return postJson('/api/reset', payload);
 }
 
-export function apiSaveExam(exam: Exam, actor: string, clientId: string | null) {
-  return postJson('/api/exams', { exam, actor, clientId });
+export function apiSaveExam(
+  exam: Exam,
+  actor: string,
+  clientId: string | null,
+  requesterId?: string | null
+) {
+  return postJson('/api/exams', { exam, actor, clientId, requesterId });
 }
 
-export async function apiDeleteExam(examId: string, clientId: string | null) {
+export async function apiDeleteExam(
+  examId: string,
+  clientId: string | null,
+  requester: { id: string; role: string; name: string }
+): Promise<{ ok: boolean; error?: string }> {
   try {
-    const q = clientId ? `?clientId=${encodeURIComponent(clientId)}` : '';
-    await fetch(`/api/exams/${encodeURIComponent(examId)}${q}`, { method: 'DELETE' });
-  } catch {}
+    const params = new URLSearchParams();
+    if (clientId) params.set('clientId', clientId);
+    params.set('requesterId', requester.id);
+    params.set('requesterRole', requester.role);
+    params.set('requesterName', requester.name);
+    const res = await fetch(
+      `/api/exams/${encodeURIComponent(examId)}?${params.toString()}`,
+      { method: 'DELETE' }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data.error || 'Không có quyền xóa đề thi này.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true }; // offline fallback
+  }
 }
 
 export function apiCreateFolder(folder: ExamFolder, clientId: string | null) {
