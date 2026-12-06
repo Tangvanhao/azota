@@ -1,0 +1,9 @@
+services:
+  azota-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: azota-clone-web
+    ports:
+      - "8080:80"
+    restart: unless-stopped
