@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   createSeedSubmissions,
   INITIAL_PRACTICE_STATS,
@@ -11,12 +19,26 @@ import type {
   Exam,
   ExamFolder,
   ExamSubmission,
+  LiveExamSession,
+  OnlineClientsStats,
   PracticeStats,
   Question,
+  SyncStatus,
   UserAccount,
   UserRole,
 } from '../types/azota';
 import { generateId, prepareExamQuestions } from '../utils/examParser';
+import {
+  apiBootstrap,
+  apiCreateFolder,
+  apiDeleteExam,
+  apiDeleteFolder,
+  apiRegisterAccount,
+  apiReportPresence,
+  apiReset,
+  apiSaveExam,
+  apiSubmitExam,
+} from '../utils/realtimeClient';
 
 export interface ToastItem {
   id: string;
@@ -45,6 +67,13 @@ export interface RegisterPayload {
 }
 
 interface AzotaContextValue {
+  // Real-Time Sync State
+  syncStatus: SyncStatus;
+  onlineClients: OnlineClientsStats;
+  liveSessions: LiveExamSession[];
+  lastSyncedAt: string | null;
+  reportExamPresence: typeof apiReportPresence;
+
   // Auth
   accounts: UserAccount[];
   currentUser: UserAccount | null;
@@ -99,14 +128,14 @@ interface AzotaContextValue {
   openCustomPractice: (req: PracticeSessionRequest) => void;
   openSubmissionDetail: (submissionId: string) => void;
 
-  // Data mutations
+  // Data mutations (auto-synced in real time)
   saveExam: (exam: Exam) => void;
   deleteExam: (examId: string) => void;
   duplicateExam: (examId: string) => void;
   toggleExamPublish: (examId: string) => void;
   createFolder: (name: string, color?: string) => ExamFolder;
   deleteFolder: (folderId: string) => void;
-  addSubmission: (sub: ExamSubmission) => void;
+  addSubmission: (sub: ExamSubmission, liveSessionId?: string | null) => void;
   recordPracticeAnswer: (questionId: string, isCorrect: boolean) => void;
   completePracticeSession: () => void;
   toggleBookmarkQuestion: (questionId: string) => void;
@@ -202,6 +231,29 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     readStorage<PracticeStats>(STORAGE_KEYS.PRACTICE, INITIAL_PRACTICE_STATS)
   );
 
+  // Real-Time Sync State
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
+  const [onlineClients, setOnlineClients] = useState<OnlineClientsStats>({
+    total: 1,
+    teachers: 1,
+    students: 0,
+  });
+  const [liveSessions, setLiveSessions] = useState<LiveExamSession[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const clientIdRef = useRef<string | null>(null);
+  const roleRef = useRef<UserRole>(role);
+  roleRef.current = role;
+
+  // Keep latest state in refs for initial server bootstrap
+  const examsRef = useRef(exams);
+  examsRef.current = exams;
+  const foldersRef = useRef(folders);
+  foldersRef.current = folders;
+  const submissionsRef = useRef(submissions);
+  submissionsRef.current = submissions;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+
   const [view, setView] = useState<AppView>('dashboard');
   const [editingExamId, setEditingExamId] = useState<string | null>(null);
   const [activeExamId, setActiveExamId] = useState<string | null>(null);
@@ -212,6 +264,15 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [createExamInitialTab, setCreateExamInitialTab] = useState<'editor' | 'import' | 'config'>('editor');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const notify = useCallback((message: string, type: ToastItem['type'] = 'success') => {
+    const id = generateId('toast');
+    setToasts((prev) => [...prev, { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  // Persist local cache
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(accounts));
@@ -248,13 +309,197 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {}
   }, [practiceStats]);
 
-  const notify = (message: string, type: ToastItem['type'] = 'success') => {
-    const id = generateId('toast');
-    setToasts((prev) => [...prev, { id, type, message }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
-  };
+  // ==================== REAL-TIME SSE CONNECTION (Teacher <-> Student) ====================
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') {
+      setSyncStatus('offline');
+      return;
+    }
+
+    setSyncStatus('connecting');
+    const qs = new URLSearchParams({ role, name: userName }).toString();
+    const es = new EventSource(`/api/events?${qs}`);
+
+    es.addEventListener('connected', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data);
+        clientIdRef.current = data.clientId || null;
+        setSyncStatus('connected');
+        setLastSyncedAt(new Date().toISOString());
+        if (data.clients) setOnlineClients(data.clients);
+        if (Array.isArray(data.activeSessions)) setLiveSessions(data.activeSessions);
+
+        if (!data.initialized) {
+          // Seed server once from initial data
+          apiBootstrap({
+            exams: examsRef.current,
+            folders: foldersRef.current,
+            submissions: submissionsRef.current,
+            accounts: accountsRef.current,
+          });
+        } else {
+          if (Array.isArray(data.exams)) setExams(data.exams);
+          if (Array.isArray(data.folders)) setFolders(data.folders);
+          if (Array.isArray(data.submissions)) setSubmissions(data.submissions);
+          if (Array.isArray(data.accounts) && data.accounts.length > 0) {
+            setAccounts(data.accounts);
+          }
+        }
+      } catch {}
+    });
+
+    es.addEventListener('state_sync', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (Array.isArray(data.exams)) setExams(data.exams);
+        if (Array.isArray(data.folders)) setFolders(data.folders);
+        if (Array.isArray(data.submissions)) setSubmissions(data.submissions);
+        if (Array.isArray(data.accounts) && data.accounts.length > 0) {
+          setAccounts(data.accounts);
+        }
+        setLastSyncedAt(new Date().toISOString());
+      } catch {}
+    });
+
+    es.addEventListener('exam_upserted', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data) as {
+          exam: Exam;
+          isNew: boolean;
+          actor: string;
+          clientId: string | null;
+        };
+        if (!data.exam) return;
+
+        setExams((prev) => {
+          const exists = prev.some((e) => e.id === data.exam.id);
+          return exists
+            ? prev.map((e) => (e.id === data.exam.id ? data.exam : e))
+            : [data.exam, ...prev];
+        });
+        setLastSyncedAt(new Date().toISOString());
+
+        // Show live real-time toast on OTHER connected browsers/devices!
+        if (data.clientId && data.clientId !== clientIdRef.current) {
+          if (data.exam.status === 'published') {
+            notify(
+              data.isNew
+                ? `🔔 Đề thi mới vừa được xuất bản: "${data.exam.title}" (Mã: ${data.exam.code})`
+                : `🔄 Đề thi "${data.exam.title}" vừa được cập nhật theo thời gian thực!`,
+              'info'
+            );
+          } else if (roleRef.current === 'teacher') {
+            notify(`📝 Giáo viên khác vừa cập nhật bản nháp: "${data.exam.title}"`, 'info');
+          }
+        }
+      } catch {}
+    });
+
+    es.addEventListener('exam_deleted', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data) as {
+          examId: string;
+          examTitle?: string;
+          clientId: string | null;
+        };
+        setExams((prev) => prev.filter((e) => e.id !== data.examId));
+        setLastSyncedAt(new Date().toISOString());
+        if (data.clientId && data.clientId !== clientIdRef.current && data.examTitle) {
+          notify(`Đề thi "${data.examTitle}" đã được gỡ khỏi hệ thống`, 'warning');
+        }
+      } catch {}
+    });
+
+    es.addEventListener('folders_sync', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (Array.isArray(data.folders)) setFolders(data.folders);
+        setLastSyncedAt(new Date().toISOString());
+      } catch {}
+    });
+
+    es.addEventListener('submission_created', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data) as {
+          submission: ExamSubmission;
+          clientId: string | null;
+        };
+        if (!data.submission) return;
+        setSubmissions((prev) =>
+          prev.some((s) => s.id === data.submission.id)
+            ? prev
+            : [data.submission, ...prev]
+        );
+        setLastSyncedAt(new Date().toISOString());
+        if (data.clientId && data.clientId !== clientIdRef.current) {
+          notify(
+            `🎯 ${data.submission.studentName} (${data.submission.studentClass}) vừa nộp bài "${data.submission.examTitle}" — ${data.submission.score.toFixed(1)}/10 điểm!`,
+            'success'
+          );
+        }
+      } catch {}
+    });
+
+    es.addEventListener('presence_update', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (Array.isArray(data.activeSessions)) {
+          setLiveSessions(data.activeSessions);
+        }
+      } catch {}
+    });
+
+    es.addEventListener('clients_update', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data.clients) setOnlineClients(data.clients);
+      } catch {}
+    });
+
+    es.addEventListener('accounts_sync', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (Array.isArray(data.accounts)) setAccounts(data.accounts);
+      } catch {}
+    });
+
+    es.onerror = () => {
+      setSyncStatus('connecting');
+    };
+
+    return () => {
+      es.close();
+    };
+  }, [role, userName, notify]);
+
+  // Same-browser tab sync fallback (works even if server is offline)
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const ch = new BroadcastChannel('azota_realtime_fallback');
+    channelRef.current = ch;
+    ch.onmessage = (e) => {
+      const msg = e.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'exam_upserted' && msg.exam) {
+        setExams((prev) =>
+          prev.some((x) => x.id === msg.exam.id)
+            ? prev.map((x) => (x.id === msg.exam.id ? msg.exam : x))
+            : [msg.exam, ...prev]
+        );
+      } else if (msg.type === 'exam_deleted' && msg.examId) {
+        setExams((prev) => prev.filter((x) => x.id !== msg.examId));
+      } else if (msg.type === 'submission_created' && msg.submission) {
+        setSubmissions((prev) =>
+          prev.some((s) => s.id === msg.submission.id) ? prev : [msg.submission, ...prev]
+        );
+      }
+    };
+    return () => {
+      ch.close();
+      channelRef.current = null;
+    };
+  }, []);
 
   const setRole = (newRole: UserRole) => {
     setRoleState(newRole);
@@ -351,8 +596,11 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createdAt: new Date().toISOString(),
     };
     setAccounts((prev) => [newAcc, ...prev]);
+    apiRegisterAccount(newAcc, clientIdRef.current);
     applySignedInUser(newAcc);
-    notify(`Đăng ký tài khoản ${payload.role === 'teacher' ? 'Giáo viên' : 'Học sinh'} thành công!`);
+    notify(
+      `Đăng ký tài khoản ${payload.role === 'teacher' ? 'Giáo viên' : 'Học sinh'} thành công!`
+    );
     return { ok: true };
   };
 
@@ -434,22 +682,26 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const saveExam = (exam: Exam) => {
+    const nowIso = new Date().toISOString();
+    const updated: Exam = {
+      ...exam,
+      createdAt: exam.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
     setExams((prev) => {
       const exists = prev.some((e) => e.id === exam.id);
-      if (exists) {
-        return prev.map((e) =>
-          e.id === exam.id ? { ...exam, updatedAt: new Date().toISOString() } : e
-        );
-      }
-      return [
-        { ...exam, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
-        ...prev,
-      ];
+      return exists
+        ? prev.map((e) => (e.id === exam.id ? updated : e))
+        : [updated, ...prev];
     });
+    apiSaveExam(updated, userName, clientIdRef.current);
+    channelRef.current?.postMessage({ type: 'exam_upserted', exam: updated });
   };
 
   const deleteExam = (examId: string) => {
     setExams((prev) => prev.filter((e) => e.id !== examId));
+    apiDeleteExam(examId, clientIdRef.current);
+    channelRef.current?.postMessage({ type: 'exam_deleted', examId });
     notify('Đã xóa đề thi khỏi hệ thống', 'info');
   };
 
@@ -466,22 +718,26 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       updatedAt: new Date().toISOString(),
     };
     setExams((prev) => [clone, ...prev]);
+    apiSaveExam(clone, userName, clientIdRef.current);
     notify('Đã nhân bản đề thi thành công');
   };
 
   const toggleExamPublish = (examId: string) => {
-    setExams((prev) =>
-      prev.map((e) =>
-        e.id === examId
-          ? {
-              ...e,
-              status: e.status === 'published' ? 'draft' : 'published',
-              updatedAt: new Date().toISOString(),
-            }
-          : e
-      )
+    const target = exams.find((e) => e.id === examId);
+    if (!target) return;
+    const nextExam: Exam = {
+      ...target,
+      status: target.status === 'published' ? 'draft' : 'published',
+      updatedAt: new Date().toISOString(),
+    };
+    setExams((prev) => prev.map((e) => (e.id === examId ? nextExam : e)));
+    apiSaveExam(nextExam, userName, clientIdRef.current);
+    channelRef.current?.postMessage({ type: 'exam_upserted', exam: nextExam });
+    notify(
+      nextExam.status === 'published'
+        ? 'Đã xuất bản đề thi — đồng bộ ngay tới toàn bộ học sinh!'
+        : 'Đã chuyển đề thi về bản nháp (đã đồng bộ)'
     );
-    notify('Đã cập nhật trạng thái xuất bản của đề thi');
   };
 
   const createFolder = (name: string, color = '#1E40AF'): ExamFolder => {
@@ -492,6 +748,7 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createdAt: new Date().toISOString(),
     };
     setFolders((prev) => [...prev, folder]);
+    apiCreateFolder(folder, clientIdRef.current);
     notify(`Đã tạo thư mục "${folder.name}"`);
     return folder;
   };
@@ -501,11 +758,15 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setExams((prev) =>
       prev.map((e) => (e.folderId === folderId ? { ...e, folderId: '' } : e))
     );
+    apiDeleteFolder(folderId, clientIdRef.current);
     notify('Đã xóa thư mục (các đề bên trong được giữ lại)', 'info');
   };
 
-  const addSubmission = (sub: ExamSubmission) => {
+  const addSubmission = (sub: ExamSubmission, liveSessionId: string | null = null) => {
     setSubmissions((prev) => [sub, ...prev]);
+    apiSubmitExam(sub, liveSessionId, clientIdRef.current);
+    channelRef.current?.postMessage({ type: 'submission_created', submission: sub });
+
     const wrongIds = sub.details
       .filter((d) => d.status === 'wrong' || d.status === 'partial')
       .map((d) => d.question.id);
@@ -564,13 +825,20 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const resetDemoData = () => {
+    const freshSubs = createSeedSubmissions();
     setExams(SEED_EXAMS);
     setFolders(SEED_FOLDERS);
-    setSubmissions(createSeedSubmissions());
+    setSubmissions(freshSubs);
     setPracticeStats(INITIAL_PRACTICE_STATS);
     setAccounts(SEED_ACCOUNTS);
+    apiReset({
+      exams: SEED_EXAMS,
+      folders: SEED_FOLDERS,
+      submissions: freshSubs,
+      accounts: SEED_ACCOUNTS,
+    });
     applySignedInUser(SEED_ACCOUNTS[0]);
-    notify('Đã khôi phục toàn bộ dữ liệu mẫu Azota', 'info');
+    notify('Đã khôi phục toàn bộ dữ liệu mẫu Azota và đồng bộ lên server', 'info');
   };
 
   const allQuestions = useMemo(() => {
@@ -590,6 +858,11 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <AzotaContext.Provider
       value={{
+        syncStatus,
+        onlineClients,
+        liveSessions,
+        lastSyncedAt,
+        reportExamPresence: apiReportPresence,
         accounts,
         currentUser,
         authModalMode,

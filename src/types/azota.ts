@@ -130,6 +130,30 @@ export interface PracticeStats {
   sessionsCompleted: number;
 }
 
+export interface LiveExamSession {
+  sessionId: string;
+  studentName: string;
+  studentClass: string;
+  examId: string;
+  examTitle: string;
+  examCode: string;
+  answeredCount: number;
+  totalQuestions: number;
+  tabSwitches: number;
+  remainingSeconds: number;
+  durationMinutes: number;
+  startedAt: string;
+  lastSeen: number;
+}
+
+export interface OnlineClientsStats {
+  total: number;
+  teachers: number;
+  students: number;
+}
+
+export type SyncStatus = 'connected' | 'connecting' | 'offline';
+
 export type AppView =
   | 'dashboard'
   | 'exams'

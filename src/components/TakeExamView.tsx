@@ -22,6 +22,7 @@ import { DIFFICULTY_LABELS } from '../types/azota';
 import type { Question, StudentAnswer } from '../types/azota';
 import {
   formatTimeMMSS,
+  generateId,
   gradeExamSubmission,
   prepareExamQuestions,
 } from '../utils/examParser';
@@ -37,6 +38,7 @@ export const TakeExamView: React.FC = () => {
     setUserClass,
     submissions,
     addSubmission,
+    reportExamPresence,
     openSubmissionDetail,
     setView,
     notify,
@@ -84,6 +86,8 @@ export const TakeExamView: React.FC = () => {
   const [omrFilter, setOmrFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
 
   const submittedRef = useRef(false);
+  const liveSessionIdRef = useRef<string>(generateId('live'));
+  const startedAtRef = useRef<string>(new Date().toISOString());
 
   const finalizeSubmit = useCallback(
     (autoSubmitted = false) => {
@@ -99,7 +103,7 @@ export const TakeExamView: React.FC = () => {
         durationSeconds: Math.max(1, elapsedSeconds),
         tabSwitches,
       });
-      addSubmission(submission);
+      addSubmission(submission, liveSessionIdRef.current);
       notify(
         autoSubmitted
           ? 'Đã hết thời gian! Hệ thống đã tự động nộp bài của bạn.'
@@ -166,6 +170,69 @@ export const TakeExamView: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [started, exam]);
 
+  // Real-Time Presence Heartbeat -> streams student live progress & tab-switch alerts to Teacher!
+  const answeredCountLive = useMemo(() => {
+    return preparedQuestions.filter((q) => {
+      const a = answers[q.id];
+      if (!a) return false;
+      if (q.type === 'multiple_choice') return Boolean(a.selectedOptionId);
+      if (q.type === 'true_false') return Object.keys(a.trueFalseSelections || {}).length > 0;
+      return Boolean(a.textAnswer && a.textAnswer.trim().length > 0);
+    }).length;
+  }, [preparedQuestions, answers]);
+
+  const remainingSecondsRef = useRef(remainingSeconds);
+  remainingSecondsRef.current = remainingSeconds;
+
+  useEffect(() => {
+    if (!started || !exam || submittedRef.current) return;
+    const sendBeat = () => {
+      if (submittedRef.current) return;
+      reportExamPresence({
+        sessionId: liveSessionIdRef.current,
+        status: 'active',
+        studentName: studentName.trim() || 'Học sinh',
+        studentClass: studentClass.trim() || 'Tự do',
+        examId: exam.id,
+        examTitle: exam.title,
+        examCode: exam.code,
+        answeredCount: answeredCountLive,
+        totalQuestions: preparedQuestions.length,
+        tabSwitches,
+        remainingSeconds: remainingSecondsRef.current,
+        durationMinutes: exam.config.durationMinutes,
+        startedAt: startedAtRef.current,
+      });
+    };
+
+    sendBeat();
+    const timer = setInterval(sendBeat, 5000);
+    return () => clearInterval(timer);
+  }, [
+    started,
+    exam,
+    studentName,
+    studentClass,
+    answeredCountLive,
+    preparedQuestions.length,
+    tabSwitches,
+    reportExamPresence,
+  ]);
+
+  useEffect(() => {
+    if (!started) return;
+    const handleLeave = () => {
+      if (!submittedRef.current) {
+        reportExamPresence({ sessionId: liveSessionIdRef.current, status: 'leave' });
+      }
+    };
+    window.addEventListener('beforeunload', handleLeave);
+    return () => {
+      window.removeEventListener('beforeunload', handleLeave);
+      handleLeave();
+    };
+  }, [started, reportExamPresence]);
+
   if (!exam) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
@@ -221,6 +288,8 @@ export const TakeExamView: React.FC = () => {
     setTabSwitches(0);
     setElapsedSeconds(0);
     setRemainingSeconds(exam.config.durationMinutes * 60);
+    liveSessionIdRef.current = generateId('live');
+    startedAtRef.current = new Date().toISOString();
     submittedRef.current = false;
     setStarted(true);
   };

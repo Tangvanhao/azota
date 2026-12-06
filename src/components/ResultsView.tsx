@@ -4,6 +4,7 @@ import {
   BarChart3,
   Download,
   Eye,
+  Radio,
   Search,
   ShieldAlert,
   TrendingDown,
@@ -18,7 +19,7 @@ import {
 } from '../utils/examParser';
 
 export const ResultsView: React.FC = () => {
-  const { exams, submissions, openSubmissionDetail, notify } = useAzota();
+  const { exams, submissions, liveSessions, openSubmissionDetail, notify } = useAzota();
 
   const [examFilter, setExamFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -108,6 +109,47 @@ export const ResultsView: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      {/* Live In-Progress Exam Monitor inside Gradebook */}
+      {liveSessions.length > 0 && (
+        <div className="azota-card border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">
+              <Radio className="h-4 w-4 text-emerald-600 animate-pulse" />
+              Đang có {liveSessions.length} học sinh làm bài trực tiếp
+            </div>
+            <span className="text-xs font-semibold text-emerald-700">
+              Điểm sẽ tự động cập nhật ngay khi học sinh nộp bài
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            {liveSessions.map((s) => (
+              <div
+                key={s.sessionId}
+                className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-800 truncate">
+                    {s.studentName} ({s.studentClass})
+                  </div>
+                  <div className="text-slate-500 truncate">
+                    [{s.examCode}] {s.answeredCount}/{s.totalQuestions} câu
+                  </div>
+                </div>
+                {s.tabSwitches > 0 ? (
+                  <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 font-bold text-rose-700">
+                    Rời tab: {s.tabSwitches}
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-700">
+                    Live
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="azota-card p-4">

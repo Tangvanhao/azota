@@ -1,4 +1,4 @@
-# Stage 1: Build React + Vite production bundle (Debian slim avoids musl native binary issues with Vite 8 / Tailwind v4)
+# Stage 1: Build React + Vite production bundle
 FROM node:22-slim AS builder
 
 WORKDIR /app
@@ -9,14 +9,18 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: Serve static files with Nginx (auto-binds to $PORT for Render/Railway/Cloud, defaults to 80 for local Docker)
-FROM nginx:alpine AS runner
+# Stage 2: Unified Full-Stack Real-Time Server (Serves SPA dist/ + REST API + SSE Real-Time Sync)
+FROM node:22-slim AS runner
 
+WORKDIR /app
+ENV NODE_ENV=production
 ENV PORT=80
-ENV NGINX_ENVSUBST_FILTER=^PORT$
-COPY nginx.conf /etc/nginx/templates/default.conf.template
-COPY --from=builder /app/dist /usr/share/nginx/html
+
+COPY --from=builder /app/dist ./dist
+COPY server ./server
+
+RUN mkdir -p /app/server/data
 
 EXPOSE 80
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "server/index.mjs"]

@@ -11,7 +11,9 @@ import {
   FileText,
   Flame,
   Play,
+  Radio,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
   Users,
@@ -25,6 +27,9 @@ import {
 
 export const DashboardView: React.FC = () => {
   const {
+    syncStatus,
+    onlineClients,
+    liveSessions,
     role,
     userName,
     exams,
@@ -236,6 +241,107 @@ export const DashboardView: React.FC = () => {
             </span>
           </div>
         </div>
+      </div>
+
+      {/* Real-Time Live Sync & Active Exam Proctoring Monitor */}
+      <div className="azota-card overflow-hidden border-emerald-200/80">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-emerald-50/80 via-white to-blue-50/50 px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <span className="relative flex h-2.5 w-2.5">
+              {syncStatus === 'connected' && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              )}
+              <span
+                className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                  syncStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'
+                }`}
+              />
+            </span>
+            <Radio className="h-4 w-4 text-emerald-600" />
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-800">
+                Đồng bộ thời gian thực (Giáo viên ↔ Học sinh)
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Đề thi xuất bản, chỉnh sửa, tiến độ phòng thi và điểm nộp bài cập nhật tức thì trên mọi thiết bị
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-bold text-emerald-700">
+              {onlineClients.total} thiết bị trực tuyến ({onlineClients.teachers} GV • {onlineClients.students} HS)
+            </span>
+            {liveSessions.length > 0 && (
+              <span className="rounded-full bg-rose-600 px-2.5 py-1 font-bold text-white animate-pulse-soft">
+                {liveSessions.length} học sinh đang thi LIVE
+              </span>
+            )}
+          </div>
+        </div>
+
+        {liveSessions.length > 0 ? (
+          <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
+            {liveSessions.map((sess) => {
+              const pct =
+                sess.totalQuestions > 0
+                  ? Math.round((sess.answeredCount / sess.totalQuestions) * 100)
+                  : 0;
+              return (
+                <div
+                  key={sess.sessionId}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-sm text-slate-800 truncate">
+                          {sess.studentName}
+                        </span>
+                        <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                          {sess.studentClass}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 truncate mt-0.5">
+                        [{sess.examCode}] {sess.examTitle}
+                      </div>
+                    </div>
+                    {sess.tabSwitches > 0 ? (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                        <ShieldAlert className="h-3 w-3" />
+                        Rời tab: {sess.tabSwitches}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <ShieldCheck className="h-3 w-3" />
+                        Đang thi
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                      <span>
+                        Tiến độ: <strong className="text-[#1E40AF]">{sess.answeredCount}/{sess.totalQuestions}</strong> câu ({pct}%)
+                      </span>
+                      {sess.durationMinutes > 0 && (
+                        <span className="font-mono text-slate-500">
+                          Còn {formatTimeMMSS(sess.remainingSeconds)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className="h-full rounded-full bg-[#1E40AF] transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       {/* Bottom Split Section: Recent Exams + Recent Submissions */}

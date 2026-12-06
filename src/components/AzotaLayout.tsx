@@ -20,6 +20,8 @@ import {
   Sparkles,
   UserCheck,
   UserPlus,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useAzota } from '../context/AzotaContext';
@@ -75,6 +77,9 @@ interface NavItem {
 
 export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
+    syncStatus,
+    onlineClients,
+    liveSessions,
     currentUser,
     openAuth,
     logout,
@@ -399,7 +404,39 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
           </form>
 
           {/* Right Action Controls */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {/* Real-Time Sync Status Pill */}
+            <div
+              className={`hidden xl:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                syncStatus === 'connected'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-700'
+              }`}
+              title={
+                syncStatus === 'connected'
+                  ? `Đồng bộ thời gian thực: ${onlineClients.teachers} giáo viên, ${onlineClients.students} học sinh đang kết nối${
+                      liveSessions.length > 0 ? ` • ${liveSessions.length} học sinh đang làm bài` : ''
+                    }`
+                  : 'Đang kết nối lại máy chủ đồng bộ...'
+              }
+            >
+              {syncStatus === 'connected' ? (
+                <>
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                  </span>
+                  <Wifi className="h-3.5 w-3.5" />
+                  <span>Live ({onlineClients.total})</span>
+                </>
+              ) : (
+                <>
+                  <WifiOff className="h-3.5 w-3.5" />
+                  <span>Đang nối...</span>
+                </>
+              )}
+            </div>
+
             {role === 'teacher' ? (
               <button
                 onClick={() => openCreateExam()}
