@@ -79,7 +79,7 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
   const {
     syncStatus,
     onlineClients,
-    liveSessions,
+    totalActiveSessions,
     currentUser,
     isTeacher,
     openAuth,
@@ -98,6 +98,9 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
     toasts,
     notify,
   } = useAzota();
+
+  const capacity = onlineClients.capacity || 1000;
+  const loadPercent = Math.min(100, Math.round((onlineClients.total / capacity) * 100));
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -232,8 +235,8 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
 
       {/* Iconic Azota Royal Navy Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex flex-col bg-gradient-to-b from-[#1E40AF] via-[#1C3B9E] to-[#172F80] text-white shadow-xl transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:transition-[width] ${
-          collapsed ? 'w-[76px]' : 'w-[248px]'
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col bg-gradient-to-b from-[#172554] via-[#1E3A8A] to-[#172E7C] text-white shadow-2xl transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:transition-[width] ${
+          collapsed ? 'w-[76px]' : 'w-[256px]'
         } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Logo Header */}
@@ -358,7 +361,34 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
         </nav>
 
         {/* Bottom Sidebar Footer */}
-        <div className="border-t border-white/10 p-3 space-y-2">
+        <div className="border-t border-white/10 p-3 space-y-2.5">
+          {!collapsed && (
+            <div className="rounded-xl border border-white/12 bg-white/8 px-3 py-2.5">
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="inline-flex items-center gap-1.5 text-sky-200">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      syncStatus === 'connected' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                    }`}
+                  />
+                  Tải trực tuyến
+                </span>
+                <span className="font-mono text-white">
+                  {onlineClients.total.toLocaleString('vi-VN')}/{capacity.toLocaleString('vi-VN')}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400 transition-all duration-500"
+                  style={{ width: `${Math.max(4, loadPercent)}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between text-[10px] text-blue-200/80">
+                <span>{onlineClients.loggedInUsers ?? 0} đã đăng nhập</span>
+                <span>{totalActiveSessions} đang thi</span>
+              </div>
+            </div>
+          )}
           {!collapsed && (
             <button
               onClick={resetDemoData}
@@ -387,8 +417,8 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
 
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Crisp White Azota Top Navbar */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200/90 bg-white px-4 lg:px-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+        {/* Crisp Frosted-Glass Azota Top Navbar */}
+        <header className="azota-glass sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200/80 px-4 lg:px-6 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
@@ -441,8 +471,8 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
               }`}
               title={
                 syncStatus === 'connected'
-                  ? `Đồng bộ thời gian thực: ${onlineClients.teachers} giáo viên, ${onlineClients.students} học sinh đang kết nối${
-                      liveSessions.length > 0 ? ` • ${liveSessions.length} học sinh đang làm bài` : ''
+                  ? `Đồng bộ thời gian thực (${onlineClients.total}/${capacity}): ${onlineClients.teachers} giáo viên, ${onlineClients.students} học sinh • ${onlineClients.loggedInUsers ?? 0} phiên đăng nhập${
+                      totalActiveSessions > 0 ? ` • ${totalActiveSessions} học sinh đang làm bài` : ''
                     }`
                   : 'Đang kết nối lại máy chủ đồng bộ...'
               }
@@ -454,7 +484,9 @@ export const AzotaLayout: React.FC<{ children: React.ReactNode }> = ({ children 
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
                   </span>
                   <Wifi className="h-3.5 w-3.5" />
-                  <span>Live ({onlineClients.total})</span>
+                  <span>
+                    Live ({onlineClients.total.toLocaleString('vi-VN')}/{capacity.toLocaleString('vi-VN')})
+                  </span>
                 </>
               ) : (
                 <>

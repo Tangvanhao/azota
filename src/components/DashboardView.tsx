@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   Award,
   BookOpenCheck,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Clock,
   Database,
@@ -13,6 +16,8 @@ import {
   LogIn,
   Play,
   Radio,
+  Search,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -32,6 +37,7 @@ export const DashboardView: React.FC = () => {
     syncStatus,
     onlineClients,
     liveSessions,
+    totalActiveSessions,
     currentUser,
     isTeacher,
     openAuth,
@@ -47,6 +53,34 @@ export const DashboardView: React.FC = () => {
     openPracticeExam,
     openSubmissionDetail,
   } = useAzota();
+
+  const [sessionSearch, setSessionSearch] = useState('');
+  const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [sessionPage, setSessionPage] = useState(1);
+  const SESSIONS_PER_PAGE = 9;
+
+  const filteredLiveSessions = useMemo(() => {
+    const q = sessionSearch.trim().toLowerCase();
+    return liveSessions.filter((s) => {
+      if (onlyAlerts && s.tabSwitches === 0) return false;
+      if (!q) return true;
+      return (
+        s.studentName.toLowerCase().includes(q) ||
+        s.studentClass.toLowerCase().includes(q) ||
+        s.examCode.toLowerCase().includes(q)
+      );
+    });
+  }, [liveSessions, sessionSearch, onlyAlerts]);
+
+  const totalSessionPages = Math.max(1, Math.ceil(filteredLiveSessions.length / SESSIONS_PER_PAGE));
+  const safeSessionPage = Math.min(sessionPage, totalSessionPages);
+  const pagedLiveSessions = filteredLiveSessions.slice(
+    (safeSessionPage - 1) * SESSIONS_PER_PAGE,
+    safeSessionPage * SESSIONS_PER_PAGE
+  );
+
+  const capacity = onlineClients.capacity || 1000;
+  const capacityPct = Math.min(100, Math.round((onlineClients.total / capacity) * 100));
 
   const publishedExams = exams.filter((e) => e.status === 'published');
   const avgScore =
@@ -116,31 +150,37 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Azota Welcome Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#1E40AF] via-[#1D4ED8] to-[#2563EB] p-6 text-white shadow-md">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-white/10 blur-2xl" />
-        <div className="pointer-events-none absolute right-24 -bottom-16 h-44 w-44 rounded-full bg-sky-300/20 blur-xl" />
+      {/* Azota Welcome Hero Banner */}
+      <div className="azota-hero-mesh relative overflow-hidden rounded-3xl p-6 sm:p-7 text-white shadow-lg shadow-blue-900/15">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-64 w-64 rounded-full bg-sky-400/20 blur-3xl" />
+        <div className="pointer-events-none absolute right-28 -bottom-20 h-48 w-48 rounded-full bg-indigo-400/25 blur-2xl" />
 
-        <div className="relative flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-blue-50 backdrop-blur-xs">
-              <CheckCircle2 className="h-3.5 w-3.5 text-sky-300" />
-              <span>
-                {!currentUser
-                  ? 'Chưa đăng nhập • Chế độ xem tự do Azota Web'
-                  : isTeacher
-                  ? 'Không gian làm việc Giáo viên • Azota Web'
-                  : 'Không gian học tập & Kiểm tra Học sinh • Azota Web'}
+        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3 py-1 text-xs font-semibold text-blue-50 backdrop-blur-sm">
+                <CheckCircle2 className="h-3.5 w-3.5 text-sky-300" />
+                <span>
+                  {!currentUser
+                    ? 'Chưa đăng nhập • Chế độ xem tự do Azota Web'
+                    : isTeacher
+                    ? 'Không gian làm việc Giáo viên • Azota Web'
+                    : 'Không gian học tập & Kiểm tra Học sinh • Azota Web'}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/30 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-bold text-emerald-100">
+                <Server className="h-3 w-3 text-emerald-300" />
+                Sẵn sàng {capacity.toLocaleString('vi-VN')}+ Users đồng thời
               </span>
             </div>
-            <h2 className="mt-2.5 text-2xl font-extrabold tracking-tight">
+            <h2 className="mt-3 text-2xl sm:text-[28px] font-extrabold tracking-tight">
               {currentUser ? `Xin chào, ${userName}!` : 'Chào mừng đến với Azota!'}
             </h2>
-            <p className="mt-1 max-w-2xl text-sm text-blue-100/95">
+            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-blue-100/95">
               {!currentUser
                 ? 'Đăng nhập tài khoản Giáo viên để tạo, xuất bản và quản lý đề thi của riêng bạn — hoặc đăng nhập Học sinh để làm bài kiểm tra và luyện tập ngay.'
                 : isTeacher
-                ? 'Tạo đề thi trắc nghiệm từ file Word tô đậm hoặc soạn trực tiếp, trộn câu hỏi & đáp án, đồng bộ thời gian thực và quản lý đề thi của bạn.'
+                ? 'Tạo đề thi trắc nghiệm từ file Word tô đậm hoặc soạn trực tiếp, trộn câu hỏi & đáp án, đồng bộ thời gian thực và giám sát tới 1.000 thí sinh cùng lúc.'
                 : 'Chọn đề kiểm tra có bấm giờ chuẩn phòng thi Azota hoặc luyện tập từng câu chọn sai được chọn lại kèm lời giải chi tiết.'}
             </p>
           </div>
@@ -241,152 +281,252 @@ export const DashboardView: React.FC = () => {
 
       {/* KPI Metrics Row */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="azota-card p-4">
+        <div className="azota-card p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Tổng số đề thi</span>
-            <FileText className="h-4 w-4 text-[#1E40AF]" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-[#1E40AF]">
+              <FileText className="h-4 w-4" />
+            </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-2.5 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-slate-900">{exams.length}</span>
-            <span className="text-xs font-medium text-emerald-600">
-              {publishedExams.length} đã xuất bản
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+              {publishedExams.length} đang mở
             </span>
           </div>
         </div>
 
-        <div className="azota-card p-4">
+        <div className="azota-card p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Lượt nộp bài thi</span>
-            <Users className="h-4 w-4 text-sky-600" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+              <Users className="h-4 w-4" />
+            </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-2.5 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-slate-900">{submissions.length}</span>
             <span className="text-xs font-medium text-slate-500">bài đã chấm</span>
           </div>
         </div>
 
-        <div className="azota-card p-4">
+        <div className="azota-card p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Điểm trung bình</span>
-            <TrendingUp className="h-4 w-4 text-emerald-600" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <TrendingUp className="h-4 w-4" />
+            </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-2.5 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-slate-900">{avgScore}</span>
             <span className="text-xs font-medium text-slate-500">/ 10 điểm</span>
           </div>
         </div>
 
-        <div className="azota-card p-4">
+        <div className="azota-card p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Tỷ lệ đúng luyện tập</span>
-            <Flame className="h-4 w-4 text-amber-500" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-500">
+              <Flame className="h-4 w-4" />
+            </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
+          <div className="mt-2.5 flex items-baseline gap-2">
             <span className="text-2xl font-extrabold text-slate-900">{practiceAccuracy}%</span>
-            <span className="text-xs font-medium text-amber-600">
+            <span className="text-xs font-semibold text-amber-600">
               Chuỗi max: {practiceStats.bestStreak}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Real-Time Live Sync & Active Exam Proctoring Monitor */}
+      {/* Real-Time High-Concurrency Monitor (Supports 1,000+ Concurrent Users) */}
       <div className="azota-card overflow-hidden border-emerald-200/80">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-emerald-50/80 via-white to-blue-50/50 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <span className="relative flex h-2.5 w-2.5">
-              {syncStatus === 'connected' && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-              )}
-              <span
-                className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
-                  syncStatus === 'connected' ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-              />
-            </span>
-            <Radio className="h-4 w-4 text-emerald-600" />
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-emerald-50/80 via-white to-blue-50/60 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100/80 text-emerald-700">
+              <Activity className="h-5 w-5" />
+            </div>
             <div>
-              <h3 className="text-sm font-extrabold text-slate-800">
-                Đồng bộ thời gian thực (Giáo viên ↔ Học sinh)
-              </h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-extrabold text-slate-800">
+                  Trung tâm Đồng bộ & Giám sát tải cao (1.000+ Users)
+                </h3>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                  <Radio className="h-3 w-3 animate-pulse" />
+                  {syncStatus === 'connected' ? 'REAL-TIME' : 'ĐANG NỐI'}
+                </span>
+              </div>
               <p className="text-[11px] text-slate-500">
-                Đề thi xuất bản, chỉnh sửa, tiến độ phòng thi và điểm nộp bài cập nhật tức thì trên mọi thiết bị
+                SSE phân luồng theo vai trò, gom gói đồng bộ tự động & không nghẽn khi 1.000 học sinh vào thi đồng loạt
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-bold text-emerald-700">
-              {onlineClients.total} thiết bị trực tuyến ({onlineClients.teachers} GV • {onlineClients.students} HS)
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 font-bold text-emerald-700">
+              {onlineClients.total.toLocaleString('vi-VN')} / {capacity.toLocaleString('vi-VN')} trực tuyến ({onlineClients.teachers} GV • {onlineClients.students} HS)
             </span>
-            {liveSessions.length > 0 && (
-              <span className="rounded-full bg-rose-600 px-2.5 py-1 font-bold text-white animate-pulse-soft">
-                {liveSessions.length} học sinh đang thi LIVE
+            <span className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 font-bold text-[#1E40AF]">
+              {(onlineClients.loggedInUsers ?? 0).toLocaleString('vi-VN')} phiên đăng nhập
+            </span>
+            {totalActiveSessions > 0 && (
+              <span className="rounded-full bg-rose-600 px-3 py-1 font-bold text-white animate-pulse-soft">
+                {totalActiveSessions.toLocaleString('vi-VN')} đang thi LIVE
               </span>
             )}
           </div>
         </div>
 
-        {liveSessions.length > 0 ? (
-          <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
-            {liveSessions.map((sess) => {
-              const pct =
-                sess.totalQuestions > 0
-                  ? Math.round((sess.answeredCount / sess.totalQuestions) * 100)
-                  : 0;
-              return (
-                <div
-                  key={sess.sessionId}
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-sm text-slate-800 truncate">
-                          {sess.studentName}
-                        </span>
-                        <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                          {sess.studentClass}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500 truncate mt-0.5">
-                        [{sess.examCode}] {sess.examTitle}
-                      </div>
-                    </div>
-                    {sess.tabSwitches > 0 ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
-                        <ShieldAlert className="h-3 w-3" />
-                        Rời tab: {sess.tabSwitches}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                        <ShieldCheck className="h-3 w-3" />
-                        Đang thi
-                      </span>
-                    )}
-                  </div>
+        {/* Capacity Progress Bar */}
+        <div className="border-b border-slate-100 bg-slate-50/50 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500">
+          <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+            <span className="font-semibold text-slate-600 shrink-0">
+              Công suất kết nối ({capacityPct}%):
+            </span>
+            <div className="h-2 flex-1 max-w-xs overflow-hidden rounded-full bg-slate-200">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#1E40AF] via-sky-500 to-emerald-500 transition-all duration-500"
+                style={{ width: `${Math.max(3, capacityPct)}%` }}
+              />
+            </div>
+          </div>
+          <div className="flex items-center gap-4 font-medium">
+            <span>
+              Đỉnh trực tuyến: <strong className="text-slate-700">{(onlineClients.peakOnline ?? onlineClients.total).toLocaleString('vi-VN')}</strong>
+            </span>
+            <span>
+              Phòng thi mở: <strong className="text-slate-700">{publishedExams.length}</strong>
+            </span>
+          </div>
+        </div>
 
-                  <div>
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
-                      <span>
-                        Tiến độ: <strong className="text-[#1E40AF]">{sess.answeredCount}/{sess.totalQuestions}</strong> câu ({pct}%)
-                      </span>
-                      {sess.durationMinutes > 0 && (
-                        <span className="font-mono text-slate-500">
-                          Còn {formatTimeMMSS(sess.remainingSeconds)}
+        {liveSessions.length > 0 ? (
+          <div className="p-4 space-y-3">
+            {/* Search & Filter Bar for 1,000 live students */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[200px] max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={sessionSearch}
+                  onChange={(e) => {
+                    setSessionSearch(e.target.value);
+                    setSessionPage(1);
+                  }}
+                  placeholder="Tìm thí sinh, lớp, mã đề đang thi..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-[#1E40AF] focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyAlerts((v) => !v);
+                    setSessionPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                    onlyAlerts
+                      ? 'border-rose-300 bg-rose-50 text-rose-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Chỉ cảnh báo rời tab
+                </button>
+                <span className="text-xs text-slate-500">
+                  Hiển thị {pagedLiveSessions.length}/{filteredLiveSessions.length}
+                  {totalActiveSessions > liveSessions.length
+                    ? ` (Tổng ${totalActiveSessions} đang thi)`
+                    : ''}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {pagedLiveSessions.map((sess) => {
+                const pct =
+                  sess.totalQuestions > 0
+                    ? Math.round((sess.answeredCount / sess.totalQuestions) * 100)
+                    : 0;
+                return (
+                  <div
+                    key={sess.sessionId}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2 hover:border-blue-200 hover:bg-white transition"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-sm text-slate-800 truncate">
+                            {sess.studentName}
+                          </span>
+                          <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                            {sess.studentClass}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 truncate mt-0.5">
+                          [{sess.examCode}] {sess.examTitle}
+                        </div>
+                      </div>
+                      {sess.tabSwitches > 0 ? (
+                        <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                          <ShieldAlert className="h-3 w-3" />
+                          Rời tab: {sess.tabSwitches}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                          <ShieldCheck className="h-3 w-3" />
+                          Đang thi
                         </span>
                       )}
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                      <div
-                        className="h-full rounded-full bg-[#1E40AF] transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
+
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>
+                          Tiến độ: <strong className="text-[#1E40AF]">{sess.answeredCount}/{sess.totalQuestions}</strong> câu ({pct}%)
+                        </span>
+                        {sess.durationMinutes > 0 && (
+                          <span className="font-mono text-slate-500">
+                            Còn {formatTimeMMSS(sess.remainingSeconds)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-[#1E40AF] transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+
+            {totalSessionPages > 1 && (
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={safeSessionPage <= 1}
+                  onClick={() => setSessionPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Trước
+                </button>
+                <span className="text-xs font-semibold text-slate-600">
+                  Trang {safeSessionPage} / {totalSessionPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeSessionPage >= totalSessionPages}
+                  onClick={() => setSessionPage((p) => Math.min(totalSessionPages, p + 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                >
+                  Sau
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         ) : null}
       </div>

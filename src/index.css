@@ -7,23 +7,29 @@
   --color-azota-navy-deep: #172E7C;
   --color-azota-blue: #2563EB;
   --color-azota-sky: #38BDF8;
-  --color-azota-bg: #F1F5F9;
+  --color-azota-bg: #F4F7FB;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    background-color: #F1F5F9;
-    color: #1E293B;
+    background-color: #F4F7FB;
+    background-image:
+      radial-gradient(at 0% 0%, rgba(37, 99, 235, 0.045) 0px, transparent 50%),
+      radial-gradient(at 100% 0%, rgba(56, 189, 248, 0.05) 0px, transparent 45%);
+    background-attachment: fixed;
+    color: #0F172A;
     margin: 0;
   }
 }
 
-/* Custom sleek scrollbars matching Azota dashboard */
+/* Sleek modern scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -42,18 +48,38 @@
   background: #94A3B8;
 }
 
-/* Azota card subtle hover elevation */
+/* Elevated Azota card */
 .azota-card {
   background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 16px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 4px 12px rgba(15, 23, 42, 0.025);
+  transition: box-shadow 0.22s ease, border-color 0.22s ease, transform 0.22s ease;
 }
 
 .azota-card-hover:hover {
-  border-color: #BFDBFE;
-  box-shadow: 0 6px 18px rgba(30, 64, 175, 0.08);
+  border-color: rgba(147, 197, 253, 0.9);
+  box-shadow:
+    0 10px 26px -6px rgba(30, 64, 175, 0.12),
+    0 4px 10px -4px rgba(15, 23, 42, 0.05);
+  transform: translateY(-2px);
+}
+
+/* Subtle glass surface for headers & overlays */
+.azota-glass {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Rich hero mesh gradient */
+.azota-hero-mesh {
+  background:
+    radial-gradient(circle at 85% 20%, rgba(56, 189, 248, 0.32), transparent 42%),
+    radial-gradient(circle at 12% 90%, rgba(99, 102, 241, 0.35), transparent 45%),
+    linear-gradient(125deg, #172554 0%, #1E3A8A 38%, #1D4ED8 74%, #2563EB 100%);
 }
 
 @keyframes pulse-soft {
@@ -67,4 +93,19 @@
 
 .animate-pulse-soft {
   animation: pulse-soft 1.4s ease-in-out infinite;
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-in {
+  animation: modal-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }

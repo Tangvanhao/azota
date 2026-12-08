@@ -7,6 +7,7 @@
     "dev": "vite",
     "server": "node server/index.mjs",
     "start": "node server/index.mjs",
+    "test:load1000": "node server/load-test-1000.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"

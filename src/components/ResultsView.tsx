@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Award,
   BarChart3,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Eye,
   Radio,
@@ -19,10 +21,13 @@ import {
 } from '../utils/examParser';
 
 export const ResultsView: React.FC = () => {
-  const { exams, submissions, liveSessions, openSubmissionDetail, notify } = useAzota();
+  const { exams, submissions, liveSessions, totalActiveSessions, openSubmissionDetail, notify } =
+    useAzota();
 
   const [examFilter, setExamFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 25;
 
   const filtered = useMemo(() => {
     return submissions.filter((s) => {
@@ -40,6 +45,13 @@ export const ResultsView: React.FC = () => {
       return true;
     });
   }, [submissions, examFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedSubmissions = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage]
+  );
 
   const stats = useMemo(() => {
     if (filtered.length === 0) {
@@ -115,14 +127,14 @@ export const ResultsView: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-extrabold text-emerald-900">
               <Radio className="h-4 w-4 text-emerald-600 animate-pulse" />
-              Đang có {liveSessions.length} học sinh làm bài trực tiếp
+              Đang có {Math.max(totalActiveSessions, liveSessions.length)} học sinh làm bài trực tiếp
             </div>
             <span className="text-xs font-semibold text-emerald-700">
               Điểm sẽ tự động cập nhật ngay khi học sinh nộp bài
             </span>
           </div>
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            {liveSessions.map((s) => (
+            {liveSessions.slice(0, 12).map((s) => (
               <div
                 key={s.sessionId}
                 className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-xs"
@@ -241,7 +253,10 @@ export const ResultsView: React.FC = () => {
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
               placeholder="Tìm tên học sinh, lớp, tên đề..."
               className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-[#1E40AF] focus:bg-white focus:outline-none"
             />
@@ -249,7 +264,10 @@ export const ResultsView: React.FC = () => {
 
           <select
             value={examFilter}
-            onChange={(e) => setExamFilter(e.target.value)}
+            onChange={(e) => {
+              setExamFilter(e.target.value);
+              setPage(1);
+            }}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"
           >
             <option value="all">Tất cả đề thi</option>
@@ -276,7 +294,7 @@ export const ResultsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((sub) => {
+              {pagedSubmissions.map((sub) => {
                 const cls = getScoreClassification(sub.score);
                 return (
                   <tr key={sub.id} className="hover:bg-slate-50/70">
@@ -342,6 +360,39 @@ export const ResultsView: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {filtered.length > PAGE_SIZE && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-3 text-xs text-slate-600">
+            <span>
+              Hiển thị {(safePage - 1) * PAGE_SIZE + 1}–
+              {Math.min(safePage * PAGE_SIZE, filtered.length)} trong tổng số{' '}
+              <strong>{filtered.length.toLocaleString('vi-VN')}</strong> bài nộp
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Trước
+              </button>
+              <span className="font-bold text-slate-700">
+                Trang {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+              >
+                Sau
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

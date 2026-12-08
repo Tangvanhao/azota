@@ -2,14 +2,31 @@ import type {
   Exam,
   ExamFolder,
   ExamSubmission,
+  OnlineClientsStats,
   UserAccount,
+  UserRole,
 } from '../types/azota';
 
-async function postJson<T = unknown>(url: string, body: unknown): Promise<T | null> {
+export interface AuthResponse {
+  ok: boolean;
+  token?: string;
+  user?: UserAccount;
+  clients?: OnlineClientsStats;
+  error?: string;
+  offline?: boolean;
+}
+
+async function postJson<T = unknown>(
+  url: string,
+  body: unknown,
+  token?: string | null
+): Promise<T | null> {
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
     });
     if (!res.ok) return null;
@@ -17,6 +34,86 @@ async function postJson<T = unknown>(url: string, body: unknown): Promise<T | nu
   } catch {
     return null;
   }
+}
+
+export async function apiLogin(identifier: string, password: string): Promise<AuthResponse> {
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, password }),
+    });
+    const data = (await res.json().catch(() => ({}))) as AuthResponse;
+    if (!res.ok) {
+      return { ok: false, error: data.error || 'Đăng nhập thất bại.' };
+    }
+    return data;
+  } catch {
+    return { ok: false, offline: true, error: 'Không thể kết nối máy chủ.' };
+  }
+}
+
+export async function apiRegister(payload: {
+  fullName: string;
+  email: string;
+  phone?: string;
+  password: string;
+  role: UserRole;
+  className?: string;
+  schoolName?: string;
+}): Promise<AuthResponse> {
+  try {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as AuthResponse;
+    if (!res.ok) {
+      return { ok: false, error: data.error || 'Đăng ký thất bại.' };
+    }
+    return data;
+  } catch {
+    return { ok: false, offline: true, error: 'Không thể kết nối máy chủ.' };
+  }
+}
+
+export async function apiFetchMe(token: string): Promise<AuthResponse> {
+  try {
+    const res = await fetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = (await res.json().catch(() => ({}))) as AuthResponse;
+    if (!res.ok) return { ok: false, error: data.error };
+    return data;
+  } catch {
+    return { ok: false, offline: true };
+  }
+}
+
+export async function apiLoginDemo(role: UserRole): Promise<AuthResponse> {
+  try {
+    const res = await fetch('/api/auth/demo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+    });
+    const data = (await res.json().catch(() => ({}))) as AuthResponse;
+    if (!res.ok) return { ok: false, error: data.error };
+    return data;
+  } catch {
+    return { ok: false, offline: true };
+  }
+}
+
+export async function apiLogout(token: string | null): Promise<void> {
+  if (!token) return;
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {}
 }
 
 export function apiBootstrap(payload: {

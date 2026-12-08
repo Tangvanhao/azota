@@ -5,7 +5,7 @@ export interface UserAccount {
   fullName: string;
   email: string;
   phone?: string;
-  password: string;
+  password?: string;
   role: UserRole;
   className?: string;
   schoolName?: string;
@@ -151,6 +151,10 @@ export interface OnlineClientsStats {
   total: number;
   teachers: number;
   students: number;
+  loggedInUsers?: number;
+  activeSessions?: number;
+  capacity?: number;
+  peakOnline?: number;
 }
 
 export type SyncStatus = 'connected' | 'connecting' | 'offline';

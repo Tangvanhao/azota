@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
+  Loader2,
   Lock,
   LogIn,
   Mail,
@@ -14,6 +15,7 @@ import {
   User,
   UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { useAzota } from '../context/AzotaContext';
@@ -24,6 +26,8 @@ export const AuthScreen: React.FC = () => {
   const {
     authModalMode,
     currentUser,
+    authLoading,
+    onlineClients,
     openAuth,
     closeAuth,
     login,
@@ -67,23 +71,23 @@ export const AuthScreen: React.FC = () => {
     setError('');
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const res = login(identifier, loginPassword);
+    const res = await login(identifier, loginPassword);
     if (!res.ok) {
       setError(res.error || 'Đăng nhập thất bại.');
     }
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (regPassword !== regConfirm) {
       setError('Mật khẩu xác nhận không khớp. Vui lòng nhập lại.');
       return;
     }
-    const res = register({
+    const res = await register({
       fullName,
       email,
       phone,
@@ -97,9 +101,12 @@ export const AuthScreen: React.FC = () => {
     }
   };
 
+  const capacity = onlineClients.capacity || 1000;
+  const activeCount = Math.max(onlineClients.total, onlineClients.loggedInUsers || 0);
+
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-[2px]">
-      <div className="relative grid w-full max-w-4xl grid-cols-1 overflow-hidden rounded-3xl bg-white shadow-2xl md:grid-cols-12">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="animate-modal-in relative grid w-full max-w-4xl grid-cols-1 overflow-hidden rounded-3xl border border-white/20 bg-white shadow-2xl md:grid-cols-12">
         {/* Close button */}
         <button
           onClick={closeAuth}
@@ -139,8 +146,28 @@ export const AuthScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="relative border-t border-white/15 pt-4 text-[11px] text-blue-200/80">
-            © 2026 Azota Education Platform
+          <div className="relative space-y-3">
+            <div className="rounded-2xl border border-white/15 bg-white/10 p-3 backdrop-blur-sm">
+              <div className="flex items-center justify-between text-[11px] font-bold text-sky-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                  Hệ thống tải cao 1.000+ Users
+                </span>
+                <span className="inline-flex items-center gap-1 text-white">
+                  <Users className="h-3.5 w-3.5 text-sky-300" />
+                  {activeCount}/{capacity}
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-500"
+                  style={{ width: `${Math.min(100, Math.max(4, Math.round((activeCount / capacity) * 100)))}%` }}
+                />
+              </div>
+            </div>
+            <div className="border-t border-white/15 pt-3 text-[11px] text-blue-200/80">
+              © 2026 Azota Education Platform
+            </div>
           </div>
         </div>
 
@@ -239,9 +266,11 @@ export const AuthScreen: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full rounded-xl bg-[#1E40AF] py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#1B3796] transition"
+                disabled={authLoading}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#1E40AF] to-[#2563EB] py-3 text-sm font-extrabold text-white shadow-md shadow-blue-600/20 hover:from-[#1B3796] hover:to-[#1D4ED8] disabled:opacity-60 transition"
               >
-                Đăng nhập ngay
+                {authLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                {authLoading ? 'Đang xác thực...' : 'Đăng nhập ngay'}
               </button>
 
               {/* Demo Quick Login Shortcuts */}
@@ -489,9 +518,11 @@ export const AuthScreen: React.FC = () => {
 
               <button
                 type="submit"
-                className="w-full rounded-xl bg-[#1E40AF] py-3 text-sm font-extrabold text-white shadow-sm hover:bg-[#1B3796] transition"
+                disabled={authLoading}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#1E40AF] to-[#2563EB] py-3 text-sm font-extrabold text-white shadow-md shadow-blue-600/20 hover:from-[#1B3796] hover:to-[#1D4ED8] disabled:opacity-60 transition"
               >
-                Hoàn tất đăng ký
+                {authLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                {authLoading ? 'Đang khởi tạo tài khoản...' : 'Hoàn tất đăng ký'}
               </button>
 
               <p className="text-center text-xs text-slate-500">

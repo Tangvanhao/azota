@@ -194,43 +194,48 @@ export const TakeExamView: React.FC = () => {
     [preparedQuestions, isQuestionAnswered]
   );
 
-  // Real-Time Presence Heartbeat -> Teacher Live Monitor
+  // Real-Time Presence Heartbeat -> Teacher Live Monitor (jittered + debounced for 1,000+ concurrent students)
   const remainingSecondsRef = useRef(remainingSeconds);
   remainingSecondsRef.current = remainingSeconds;
+  const answeredCountRef = useRef(answeredCount);
+  answeredCountRef.current = answeredCount;
+  const tabSwitchesRef = useRef(tabSwitches);
+  tabSwitchesRef.current = tabSwitches;
+
+  const sendPresenceBeat = useCallback(() => {
+    if (!started || !exam || submittedRef.current) return;
+    reportExamPresence({
+      sessionId: liveSessionIdRef.current,
+      status: 'active',
+      studentName: studentName.trim() || 'Học sinh',
+      studentClass: studentClass.trim() || 'Tự do',
+      examId: exam.id,
+      examTitle: exam.title,
+      examCode: exam.code,
+      answeredCount: answeredCountRef.current,
+      totalQuestions: preparedQuestions.length,
+      tabSwitches: tabSwitchesRef.current,
+      remainingSeconds: remainingSecondsRef.current,
+      durationMinutes: exam.config.durationMinutes,
+      startedAt: startedAtRef.current,
+    });
+  }, [started, exam, studentName, studentClass, preparedQuestions.length, reportExamPresence]);
 
   useEffect(() => {
     if (!started || !exam || submittedRef.current) return;
-    const sendBeat = () => {
-      if (submittedRef.current) return;
-      reportExamPresence({
-        sessionId: liveSessionIdRef.current,
-        status: 'active',
-        studentName: studentName.trim() || 'Học sinh',
-        studentClass: studentClass.trim() || 'Tự do',
-        examId: exam.id,
-        examTitle: exam.title,
-        examCode: exam.code,
-        answeredCount,
-        totalQuestions: preparedQuestions.length,
-        tabSwitches,
-        remainingSeconds: remainingSecondsRef.current,
-        durationMinutes: exam.config.durationMinutes,
-        startedAt: startedAtRef.current,
-      });
-    };
-    sendBeat();
-    const timer = setInterval(sendBeat, 5000);
+    sendPresenceBeat();
+    // Staggered 10-14s interval prevents synchronized thundering-herd heartbeats across 1,000 students
+    const jitterMs = 10000 + Math.floor(Math.random() * 4000);
+    const timer = setInterval(sendPresenceBeat, jitterMs);
     return () => clearInterval(timer);
-  }, [
-    started,
-    exam,
-    studentName,
-    studentClass,
-    answeredCount,
-    preparedQuestions.length,
-    tabSwitches,
-    reportExamPresence,
-  ]);
+  }, [started, exam, sendPresenceBeat]);
+
+  // Debounced immediate sync when student answers or switches tab
+  useEffect(() => {
+    if (!started || !exam || submittedRef.current) return;
+    const t = setTimeout(sendPresenceBeat, 1200);
+    return () => clearTimeout(t);
+  }, [started, exam, answeredCount, tabSwitches, sendPresenceBeat]);
 
   useEffect(() => {
     if (!started) return;

@@ -33,7 +33,11 @@ import {
   apiCreateFolder,
   apiDeleteExam,
   apiDeleteFolder,
-  apiRegisterAccount,
+  apiFetchMe,
+  apiLogin,
+  apiLoginDemo,
+  apiLogout,
+  apiRegister,
   apiReportPresence,
   apiReset,
   apiSaveExam,
@@ -71,19 +75,21 @@ interface AzotaContextValue {
   syncStatus: SyncStatus;
   onlineClients: OnlineClientsStats;
   liveSessions: LiveExamSession[];
+  totalActiveSessions: number;
   lastSyncedAt: string | null;
   reportExamPresence: typeof apiReportPresence;
 
   // Auth
   accounts: UserAccount[];
   currentUser: UserAccount | null;
+  authLoading: boolean;
   authModalMode: 'none' | 'login' | 'register';
   openAuth: (mode: 'login' | 'register') => void;
   closeAuth: () => void;
-  login: (identifier: string, password: string) => { ok: boolean; error?: string };
-  register: (payload: RegisterPayload) => { ok: boolean; error?: string };
+  login: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  register: (payload: RegisterPayload) => Promise<{ ok: boolean; error?: string }>;
   logout: () => void;
-  loginDemoAccount: (role: UserRole) => void;
+  loginDemoAccount: (role: UserRole) => Promise<void>;
 
   // Permissions
   isTeacher: boolean;
@@ -165,7 +171,8 @@ const STORAGE_KEYS = {
   STUDENT_NAME: 'azota_clone_student_name_v1',
   USER_CLASS: 'azota_clone_userclass_v1',
   ACCOUNTS: 'azota_clone_accounts_v1',
-  CURRENT_USER_ID: 'azota_clone_current_user_id_v2',
+  CURRENT_USER: 'azota_clone_current_user_v3',
+  AUTH_TOKEN: 'azota_clone_auth_token_v3',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -184,26 +191,18 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [accounts, setAccounts] = useState<UserAccount[]>(() =>
     readStorage<UserAccount[]>(STORAGE_KEYS.ACCOUNTS, SEED_ACCOUNTS)
   );
-  // Start logged out (no account selected) on initial visit
-  const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
-      if (!raw) return null;
-      return JSON.parse(raw) as string | null;
-    } catch {
-      return null;
-    }
-  });
+  const [authToken, setAuthToken] = useState<string | null>(() =>
+    readStorage<string | null>(STORAGE_KEYS.AUTH_TOKEN, null)
+  );
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() =>
+    readStorage<UserAccount | null>(STORAGE_KEYS.CURRENT_USER, null)
+  );
+  const [authLoading, setAuthLoading] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'none' | 'login' | 'register'>('none');
 
-  const currentUser = useMemo(
-    () => (currentUserId ? accounts.find((a) => a.id === currentUserId) || null : null),
-    [accounts, currentUserId]
-  );
-
   const [, setRoleState] = useState<UserRole>(() => {
-    if (!currentUserId) return 'student';
-    return readStorage<UserRole>(STORAGE_KEYS.ROLE, 'student');
+    if (!currentUser) return 'student';
+    return currentUser.role;
   });
   const [teacherName, setTeacherNameState] = useState<string>(() =>
     readStorage<string>(STORAGE_KEYS.TEACHER_NAME, '')
@@ -259,10 +258,15 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
   const [onlineClients, setOnlineClients] = useState<OnlineClientsStats>({
     total: 1,
-    teachers: 1,
-    students: 0,
+    teachers: 0,
+    students: 1,
+    loggedInUsers: 0,
+    activeSessions: 0,
+    capacity: 1000,
+    peakOnline: 1,
   });
   const [liveSessions, setLiveSessions] = useState<LiveExamSession[]>([]);
+  const [totalActiveSessions, setTotalActiveSessions] = useState<number>(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const clientIdRef = useRef<string | null>(null);
   const roleRef = useRef<UserRole>(effectiveRole);
@@ -290,24 +294,44 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const notify = useCallback((message: string, type: ToastItem['type'] = 'success') => {
     const id = generateId('toast');
-    setToasts((prev) => [...prev, { id, type, message }]);
+    // Cap toasts to 3 max so high-concurrency bursts never flood the viewport
+    setToasts((prev) => [...prev.slice(-2), { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
   }, []);
 
-  // Persist local cache
+  // Validate saved server session on mount
+  useEffect(() => {
+    if (!authToken) return;
+    let active = true;
+    apiFetchMe(authToken).then((res) => {
+      if (!active) return;
+      if (res.ok && res.user) {
+        setCurrentUser(res.user);
+        if (res.clients) setOnlineClients(res.clients);
+      } else if (!res.offline) {
+        setAuthToken(null);
+        setCurrentUser(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [authToken]);
+
+  // Persist lightweight local cache (capped so localStorage never overflows with 1,000+ users)
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(accounts));
+      localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, JSON.stringify(authToken));
     } catch {}
-  }, [accounts]);
+  }, [authToken]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, JSON.stringify(currentUserId));
+      localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(currentUser));
     } catch {}
-  }, [currentUserId]);
+  }, [currentUser]);
 
   useEffect(() => {
     try {
@@ -323,7 +347,7 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(submissions));
+      localStorage.setItem(STORAGE_KEYS.SUBMISSIONS, JSON.stringify(submissions.slice(0, 40)));
     } catch {}
   }, [submissions]);
 
@@ -341,11 +365,12 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     setSyncStatus('connecting');
-    const qs = new URLSearchParams({
+    const params = new URLSearchParams({
       role: effectiveRole,
       name: userName || 'Khách',
-    }).toString();
-    const es = new EventSource(`/api/events?${qs}`);
+    });
+    if (authToken) params.set('token', authToken);
+    const es = new EventSource(`/api/events?${params.toString()}`);
 
     es.addEventListener('connected', (ev: MessageEvent) => {
       try {
@@ -354,7 +379,14 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSyncStatus('connected');
         setLastSyncedAt(new Date().toISOString());
         if (data.clients) setOnlineClients(data.clients);
-        if (Array.isArray(data.activeSessions)) setLiveSessions(data.activeSessions);
+        if (Array.isArray(data.activeSessions)) {
+          setLiveSessions(data.activeSessions);
+          setTotalActiveSessions(
+            typeof data.totalActiveSessions === 'number'
+              ? data.totalActiveSessions
+              : data.activeSessions.length
+          );
+        }
 
         if (!data.initialized) {
           // Seed server once from initial data
@@ -368,9 +400,6 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (Array.isArray(data.exams)) setExams(data.exams);
           if (Array.isArray(data.folders)) setFolders(data.folders);
           if (Array.isArray(data.submissions)) setSubmissions(data.submissions);
-          if (Array.isArray(data.accounts) && data.accounts.length > 0) {
-            setAccounts(data.accounts);
-          }
         }
       } catch {}
     });
@@ -381,9 +410,6 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (Array.isArray(data.exams)) setExams(data.exams);
         if (Array.isArray(data.folders)) setFolders(data.folders);
         if (Array.isArray(data.submissions)) setSubmissions(data.submissions);
-        if (Array.isArray(data.accounts) && data.accounts.length > 0) {
-          setAccounts(data.accounts);
-        }
         setLastSyncedAt(new Date().toISOString());
       } catch {}
     });
@@ -455,7 +481,7 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setSubmissions((prev) =>
           prev.some((s) => s.id === data.submission.id)
             ? prev
-            : [data.submission, ...prev]
+            : [data.submission, ...prev].slice(0, 500)
         );
         setLastSyncedAt(new Date().toISOString());
         if (data.clientId && data.clientId !== clientIdRef.current) {
@@ -467,11 +493,33 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch {}
     });
 
+    es.addEventListener('submissions_batch', (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(ev.data) as {
+          submissions: ExamSubmission[];
+          count: number;
+        };
+        if (!Array.isArray(data.submissions) || data.submissions.length === 0) return;
+        setSubmissions((prev) => {
+          const existing = new Set(prev.map((s) => s.id));
+          const fresh = data.submissions.filter((s) => !existing.has(s.id));
+          return [...fresh, ...prev].slice(0, 500);
+        });
+        setLastSyncedAt(new Date().toISOString());
+        notify(`🎯 Có ${data.count} bài thi mới vừa được nộp đồng loạt!`, 'success');
+      } catch {}
+    });
+
     es.addEventListener('presence_update', (ev: MessageEvent) => {
       try {
         const data = JSON.parse(ev.data);
         if (Array.isArray(data.activeSessions)) {
           setLiveSessions(data.activeSessions);
+          setTotalActiveSessions(
+            typeof data.totalActiveSessions === 'number'
+              ? data.totalActiveSessions
+              : data.activeSessions.length
+          );
         }
       } catch {}
     });
@@ -483,13 +531,6 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch {}
     });
 
-    es.addEventListener('accounts_sync', (ev: MessageEvent) => {
-      try {
-        const data = JSON.parse(ev.data);
-        if (Array.isArray(data.accounts)) setAccounts(data.accounts);
-      } catch {}
-    });
-
     es.onerror = () => {
       setSyncStatus('connecting');
     };
@@ -497,7 +538,7 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => {
       es.close();
     };
-  }, [effectiveRole, userName, notify]);
+  }, [effectiveRole, userName, authToken, notify]);
 
   // Same-browser tab sync fallback (works even if server is offline)
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -560,8 +601,9 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const openAuth = (mode: 'login' | 'register') => setAuthModalMode(mode);
   const closeAuth = () => setAuthModalMode('none');
 
-  const applySignedInUser = (acc: UserAccount) => {
-    setCurrentUserId(acc.id);
+  const applySignedInUser = (acc: UserAccount, token?: string | null) => {
+    setCurrentUser(acc);
+    if (token !== undefined) setAuthToken(token);
     setRoleState(acc.role);
     try {
       localStorage.setItem(STORAGE_KEYS.ROLE, JSON.stringify(acc.role));
@@ -578,28 +620,49 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAuthModalMode('none');
   };
 
-  const login = (identifier: string, password: string): { ok: boolean; error?: string } => {
+  const login = async (
+    identifier: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     const norm = identifier.trim().toLowerCase();
     if (!norm || !password) {
       return { ok: false, error: 'Vui lòng nhập đầy đủ Email/SĐT và mật khẩu.' };
     }
-    const found = accounts.find(
-      (a) =>
-        (a.email.toLowerCase() === norm || (a.phone && a.phone.trim() === norm)) &&
-        a.password === password
-    );
-    if (!found) {
-      return {
-        ok: false,
-        error: 'Email/Số điện thoại hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.',
-      };
+    setAuthLoading(true);
+    try {
+      const serverRes = await apiLogin(norm, password);
+      if (serverRes.ok && serverRes.user) {
+        if (serverRes.clients) setOnlineClients(serverRes.clients);
+        applySignedInUser(serverRes.user, serverRes.token || null);
+        notify(`Đăng nhập thành công! Chào mừng ${serverRes.user.fullName}`);
+        return { ok: true };
+      }
+      if (!serverRes.offline) {
+        return { ok: false, error: serverRes.error || 'Đăng nhập thất bại.' };
+      }
+      // Offline fallback to local accounts
+      const found = accounts.find(
+        (a) =>
+          (a.email.toLowerCase() === norm || (a.phone && a.phone.trim() === norm)) &&
+          a.password === password
+      );
+      if (!found) {
+        return {
+          ok: false,
+          error: 'Email/Số điện thoại hoặc mật khẩu không đúng. Vui lòng kiểm tra lại.',
+        };
+      }
+      applySignedInUser(found, null);
+      notify(`Đăng nhập thành công! Chào mừng ${found.fullName}`);
+      return { ok: true };
+    } finally {
+      setAuthLoading(false);
     }
-    applySignedInUser(found);
-    notify(`Đăng nhập thành công! Chào mừng ${found.fullName}`);
-    return { ok: true };
   };
 
-  const register = (payload: RegisterPayload): { ok: boolean; error?: string } => {
+  const register = async (
+    payload: RegisterPayload
+  ): Promise<{ ok: boolean; error?: string }> => {
     const email = payload.email.trim().toLowerCase();
     const fullName = payload.fullName.trim();
     if (!fullName) return { ok: false, error: 'Vui lòng nhập họ và tên.' };
@@ -609,40 +672,75 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (payload.password.length < 6) {
       return { ok: false, error: 'Mật khẩu phải có ít nhất 6 ký tự.' };
     }
-    if (accounts.some((a) => a.email.toLowerCase() === email)) {
-      return { ok: false, error: 'Email này đã được đăng ký. Vui lòng đăng nhập.' };
+    setAuthLoading(true);
+    try {
+      const serverRes = await apiRegister({
+        ...payload,
+        fullName,
+        email,
+      });
+      if (serverRes.ok && serverRes.user) {
+        if (serverRes.clients) setOnlineClients(serverRes.clients);
+        applySignedInUser(serverRes.user, serverRes.token || null);
+        notify(
+          `Đăng ký tài khoản ${payload.role === 'teacher' ? 'Giáo viên' : 'Học sinh'} thành công!`
+        );
+        return { ok: true };
+      }
+      if (!serverRes.offline) {
+        return { ok: false, error: serverRes.error || 'Đăng ký thất bại.' };
+      }
+      // Offline fallback
+      if (accounts.some((a) => a.email.toLowerCase() === email)) {
+        return { ok: false, error: 'Email này đã được đăng ký. Vui lòng đăng nhập.' };
+      }
+      const newAcc: UserAccount = {
+        id: generateId('acc'),
+        fullName,
+        email,
+        phone: payload.phone?.trim() || '',
+        password: payload.password,
+        role: payload.role,
+        className: payload.className?.trim() || (payload.role === 'student' ? '12A1' : ''),
+        schoolName: payload.schoolName?.trim() || '',
+        createdAt: new Date().toISOString(),
+      };
+      setAccounts((prev) => [newAcc, ...prev]);
+      applySignedInUser(newAcc, null);
+      notify(
+        `Đăng ký tài khoản ${payload.role === 'teacher' ? 'Giáo viên' : 'Học sinh'} thành công!`
+      );
+      return { ok: true };
+    } finally {
+      setAuthLoading(false);
     }
-    const newAcc: UserAccount = {
-      id: generateId('acc'),
-      fullName,
-      email,
-      phone: payload.phone?.trim() || '',
-      password: payload.password,
-      role: payload.role,
-      className: payload.className?.trim() || (payload.role === 'student' ? '12A1' : ''),
-      schoolName: payload.schoolName?.trim() || '',
-      createdAt: new Date().toISOString(),
-    };
-    setAccounts((prev) => [newAcc, ...prev]);
-    apiRegisterAccount(newAcc, clientIdRef.current);
-    applySignedInUser(newAcc);
-    notify(
-      `Đăng ký tài khoản ${payload.role === 'teacher' ? 'Giáo viên' : 'Học sinh'} thành công!`
-    );
-    return { ok: true };
   };
 
   const logout = () => {
-    setCurrentUserId(null);
+    apiLogout(authToken);
+    setAuthToken(null);
+    setCurrentUser(null);
     setView('dashboard');
     setAuthModalMode('login');
     notify('Bạn đã đăng xuất khỏi tài khoản Azota', 'info');
   };
 
-  const loginDemoAccount = (targetRole: UserRole) => {
-    const acc = accounts.find((a) => a.role === targetRole) || SEED_ACCOUNTS[0];
-    applySignedInUser(acc);
-    notify(`Đã đăng nhập tài khoản mẫu: ${acc.fullName}`);
+  const loginDemoAccount = async (targetRole: UserRole) => {
+    setAuthLoading(true);
+    try {
+      const serverRes = await apiLoginDemo(targetRole);
+      if (serverRes.ok && serverRes.user) {
+        if (serverRes.clients) setOnlineClients(serverRes.clients);
+        applySignedInUser(serverRes.user, serverRes.token || null);
+        notify(`Đã đăng nhập tài khoản mẫu: ${serverRes.user.fullName}`);
+        return;
+      }
+      const acc = accounts.find((a) => a.role === targetRole) || SEED_ACCOUNTS[0];
+      applySignedInUser(acc, null);
+      notify(`Đã đăng nhập tài khoản mẫu: ${acc.fullName}`);
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
   const openCreateExam = (
@@ -929,7 +1027,8 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       submissions: freshSubs,
       accounts: SEED_ACCOUNTS,
     });
-    setCurrentUserId(null);
+    setCurrentUser(null);
+    setAuthToken(null);
     notify('Đã khôi phục toàn bộ dữ liệu mẫu Azota và đồng bộ lên server', 'info');
   };
 
@@ -953,10 +1052,12 @@ export const AzotaProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         syncStatus,
         onlineClients,
         liveSessions,
+        totalActiveSessions,
         lastSyncedAt,
         reportExamPresence: apiReportPresence,
         accounts,
         currentUser,
+        authLoading,
         authModalMode,
         openAuth,
         closeAuth,
